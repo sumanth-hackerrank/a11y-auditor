@@ -399,7 +399,7 @@ export const speechRules = {
     verify: ["Read the first item. The list and its item count are announced."],
   },
   "sr-voice-control-name": {
-    checkpoint: "2.5.3.a", result: "advisory", severity: "Minor", help: "The name is not exactly the visible label.",
+    checkpoint: "2.5.3.a", result: "advisory", severity: "Minor", help: "The name does not start with the visible label.",
     fix: ["Make the accessible name the same words as the visible label, or start it with them and add context after.", "Usually this means removing the aria-label and letting the visible text name the control."],
     verify: ["On a Mac, turn on Voice Control and say \"click\" and the visible label. The control is activated.", "On an iPhone or iPad, say \"tap\" and the visible label."],
   },

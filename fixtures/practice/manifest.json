@@ -215,7 +215,7 @@
     },
     {
       "page": "names-and-languages.html",
-      "bug": "A name in another script with no lang, Arabic text laid out left to right, and a name that is more than its label",
+      "bug": "A name in another script with no lang, Arabic text laid out left to right, and a name that does not start with its label",
       "expect": [
         [
           "sr-language-name"

@@ -183,13 +183,13 @@ async function renderStop(step, check, source) {
 }
 
 // The summary at the top of each run: each tested checkpoint's result, and the findings by result and severity.
-function scoreCards(run, findings) {
+function scoreCards(run, findings, label = "Summary") {
   const tested = (run.checkpoints ?? []).filter(({ result }) => !["not-tested", "manual-required"].includes(result));
   const byResult = ["fail", "needs-review", "advisory"].map((result) => [result, findings.filter((check) => check.result === result).length]).filter(([, count]) => count);
   const bySeverity = ["Critical", "Serious", "Moderate", "Minor"].map((level) => [level, findings.filter((check) => check.rule?.severity === level).length]).filter(([, count]) => count);
   if (!tested.length && !byResult.length) return "";
   const passed = tested.filter(({ result }) => result === "pass").length;
-  return `<section class="scores" aria-label="Summary"><div class="score-main"><p class="big">${passed} of ${tested.length}</p><p>tested checkpoints passed</p></div>
+  return `<section class="scores" aria-label="${escape(label)}"><div class="score-main"><p class="big">${passed} of ${tested.length}</p><p>tested checkpoints passed</p></div>
     ${tested.length ? `<ul class="score-list">${tested.map(({ id, title, result }) => `<li>${badge(result)} <span>${escape(id)} ${escape(title)}</span></li>`).join("")}</ul>` : ""}
     ${byResult.length ? `<ul class="score-list">${byResult.map(([result, count]) => `<li>${badge(result)} <span>${count} ${count === 1 ? "finding" : "findings"}</span></li>`).join("")}${bySeverity.map(([level, count]) => `<li><span class="severity ${escape(level)}">${escape(level)}</span> <span>${count}</span></li>`).join("")}</ul>` : ""}</section>`;
 }
@@ -272,7 +272,7 @@ async function renderRun({ run, source }, index, history = [], outputDir = ".") 
   const body = `<section class="run" id="${prefix}" aria-label="${escape(run.case)}, run ${index + 1}">
     <header class="run-head"><h2 id="${prefix}-title">${escape(run.case)}</h2> ${badge(run.result)}
       <p class="meta">${[run.target, run.role, run.screenReader, run.browser, run.startedAt && `${run.startedAt.slice(0, 16).replace("T", " ")} UTC`].filter(Boolean).map(escape).join(" · ")}</p>
-      ${scoreCards(run, findings)}
+      ${scoreCards(run, findings, `Summary of ${run.case}, run ${index + 1}`)}
       ${run.fault ? `<p>Injected fixture fault: ${escape(run.fault)}</p>` : ""}
       ${run.errors?.length ? `<div class="alert"><h3>The run had errors</h3>${list(run.errors, "ul")}</div>` : ""}
     </header>

@@ -130,11 +130,9 @@ function collect() {
         squash(value) && tokens(name).includes(tokens(value)))) {
         // Inline markup can split a word, so this difference needs a person.
         emit("sr-label-in-name", element, `The words of the visible label ${quote(visible)} are not whole words in the accessible name ${quote(name)}.`, { result: "needs-review" });
-      } else if (replaced && tokens(name) !== tokens(label)) {
-        // WCAG passes a name that contains the label, but Voice Control on a Mac needs the exact words,
-        // and on iPhone and iPad the name must start with them.
-        const starts = tokens(name).startsWith(tokens(label));
-        emit("sr-voice-control-name", element, `The accessible name ${quote(name)} is not exactly the visible label ${quote(visible)}, so "click ${clean(visible)}" may not work with Voice Control on a Mac${starts ? "" : ", or on iPhone and iPad, where the name must start with the label"}.`);
+      } else if (replaced && !tokens(name).startsWith(tokens(label))) {
+        // WCAG passes a name that contains the label, but voice control works best when the name starts with it.
+        emit("sr-voice-control-name", element, `The accessible name ${quote(name)} does not start with the visible label ${quote(visible)}, so "click ${clean(visible)}" may not work with Voice Control on a Mac, iPhone, or iPad.`);
       }
     }
     // A title is spoken as the description, so an icon glyph with a title is still understandable.
