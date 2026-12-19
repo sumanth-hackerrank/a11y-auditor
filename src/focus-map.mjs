@@ -197,7 +197,7 @@ export function focusMapRecorder(page, { enabled = true, log = () => {} } = {}) 
       const folder = `${basename(reportPath, ".json")}-screenshots/${report.runId}`;
       await mkdir(join(dirname(reportPath), folder), { recursive: true });
       report.focusMap = [];
-      for (const [index, segment] of segments.entries()) {
+      for (const segment of segments) {
         if (!segment.image || !segment.steps.length) continue;
         const points = segment.steps.map((number) => {
           const entry = report.navigation.find((step) => step.number === number);
@@ -206,9 +206,10 @@ export function focusMapRecorder(page, { enabled = true, log = () => {} } = {}) 
           return { number, box, jump: flagged.has(number) };
         });
         drawFocusMap(segment.image, points);
-        const file = `${folder}/focus-map-${index + 1}.png`;
+        const number = report.focusMap.length + 1;
+        const file = `${folder}/focus-map-${number}.png`;
         await writeFile(join(dirname(reportPath), file), encodePng(segment.image));
-        report.focusMap.push({ segment: index + 1, url: segment.url, dialog: segment.dialog, image: file, steps: segment.steps, width: segment.image.width, height: segment.image.height });
+        report.focusMap.push({ segment: number, url: segment.url, dialog: segment.dialog, image: file, steps: segment.steps, width: segment.image.width, height: segment.image.height });
       }
     },
   };

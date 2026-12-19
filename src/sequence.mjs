@@ -12,7 +12,11 @@ const squash = (value) => String(value ?? "").normalize("NFKC").toLowerCase().re
 export function readContext() {
   let element = document.activeElement;
   while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
-  if (!element || element === document.body || element === document.documentElement) return { url: location.href.split("#")[0], focused: false };
+  if (!element || element === document.body || element === document.documentElement) {
+    const modalOpen = [...document.querySelectorAll("dialog[open], [role=dialog][aria-modal=true], [role=alertdialog][aria-modal=true]")]
+      .some((node) => (node.matches(":modal") || node.getAttribute("aria-modal") === "true") && node.getClientRects().length);
+    return { url: location.href.split("#")[0], focused: false, modalOpen };
+  }
   const text = (node) => (node?.innerText ?? node?.textContent ?? "").replace(/\s+/g, " ").trim();
   const byIds = (ids) => (ids ?? "").split(/\s+/).filter(Boolean).map((id) => text(element.getRootNode().getElementById?.(id) ?? document.getElementById(id))).join(" ").trim();
   const nameOf = (node) => node && (node.getAttribute("aria-label") || byIds(node.getAttribute("aria-labelledby")) || "");
@@ -79,7 +83,7 @@ export async function stepContext(page) {
 }
 
 // The map segment a step belongs to: a new page or an opened or closed dialog starts a new one.
-export const segmentKey = (context) => context ? `${context.url}\u0000${context.dialog?.name ?? ""}\u0000${context.modalOpen}` : null;
+export const segmentKey = (context) => context ? `${context.url}\u0000${context.dialog?.name ?? ""}\u0000${Boolean(context.modalOpen)}` : null;
 
 const label = (context) => context?.accessibleName || context?.visibleLabel || context?.tag || "element";
 
