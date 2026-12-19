@@ -1,0 +1,12 @@
+{
+  "name": "HackerRank Work signed-out login audit",
+  "cases": [
+    {
+      "id": "hackerrank-work-login",
+      "role": "signed-out",
+      "url": "https://www.hackerrank.com/work/login",
+      "ready": "button:has-text(\"Continue with Google\")",
+      "plan": "hackerrank-work-login.json"
+    }
+  ]
+}

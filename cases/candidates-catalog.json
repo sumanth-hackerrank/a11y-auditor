@@ -1,0 +1,6 @@
+{
+  "refresh": { "selector": "#refresh", "purpose": "Refresh results button" },
+  "shortlisted": { "selector": "#shortlist", "purpose": "Shortlisted only checkbox" },
+  "details": { "selector": "#details", "purpose": "View candidates link" },
+  "update": { "selector": "#update", "purpose": "Candidate results status message" }
+}

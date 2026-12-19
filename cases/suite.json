@@ -1,0 +1,17 @@
+{
+  "name": "Candidate list accessibility audit",
+  "cases": [
+    {
+      "id": "interviewer-candidate-list",
+      "role": "interviewer-demo",
+      "plan": "candidates.json",
+      "ready": "#refresh"
+    },
+    {
+      "id": "candidate-demo",
+      "role": "candidate-demo",
+      "plan": "candidates.json",
+      "ready": "#refresh"
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "name": "HackerRank Work login keyboard and screen reader checks",
+  "tags": ["signed-out", "login"],
+  "steps": [
+    {
+      "key": "Tab",
+      "focus": "#rememberMe",
+      "control": {
+        "name": ["Remember me"],
+        "role": ["checkbox", "check box", "tickbox", "tick box"]
+      }
+    },
+    {
+      "key": "Space",
+      "focus": "#rememberMe",
+      "control": {
+        "state": ["checked", "selected", "ticked"],
+        "reject": ["not checked", "unchecked", "not selected", "unselected", "not ticked", "unticked"]
+      }
+    },
+    {
+      "key": "Shift+Tab",
+      "focus": "#input-email",
+      "control": { "name": ["Email"], "role": ["edit", "edit text", "text field", "text entry area", "textbox"] }
+    },
+    { "key": "Tab", "focus": "#rememberMe" },
+    {
+      "key": "Tab",
+      "focus": "main button[type=submit]",
+      "control": { "name": ["Next"], "role": ["button"] }
+    },
+    {
+      "key": "Tab",
+      "control": { "name": ["Continue with Google"], "role": ["button"] }
+    },
+    {
+      "key": "Tab",
+      "control": { "name": ["Continue with Microsoft"], "role": ["button"] }
+    },
+    {
+      "key": "Tab",
+      "focus": "a[href='https://www.hackerrank.com/work/free-trial/']",
+      "control": { "name": ["Sign Up for a Free Trial"], "role": ["link"] }
+    }
+  ]
+}

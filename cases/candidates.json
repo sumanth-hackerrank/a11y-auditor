@@ -1,0 +1,28 @@
+{
+  "name": "Refresh and filter the candidate list",
+  "steps": [
+    {
+      "key": "Tab",
+      "focus": "#refresh",
+      "control": { "name": ["Refresh results"], "role": ["button"] }
+    },
+    {
+      "key": "Enter",
+      "focus": "#refresh",
+      "status": { "selector": "#update", "message": "Candidate results updated" }
+    },
+    {
+      "key": "Tab",
+      "focus": "#shortlist",
+      "control": { "name": ["Shortlisted only"], "role": ["checkbox", "check box", "tickbox", "tick box"] }
+    },
+    {
+      "key": "Space",
+      "focus": "#shortlist",
+      "control": { "state": ["checked", "selected", "ticked"], "reject": ["not checked", "unchecked", "not selected", "unselected", "not ticked", "unticked"] }
+    },
+    { "key": "Shift+Tab", "focus": "#refresh" },
+    { "key": "Tab", "focus": "#shortlist" },
+    { "key": "Tab", "focus": "#details" }
+  ]
+}

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Candidates accessibility fixture</title>
+</head>
+<body>
+  <main>
+    <h1>Candidates</h1>
+    <button id="refresh" type="button">Refresh results</button>
+    <label><input id="shortlist" type="checkbox"> Shortlisted only</label>
+    <a id="details" href="#candidate-list">View candidates</a>
+    <p id="update" role="status"></p>
+    <h2 id="candidate-list">Candidate list</h2>
+    <ul><li>Demo candidate</li></ul>
+  </main>
+  <script>
+    const fault = new URLSearchParams(location.search).get("fault");
+    const refresh = document.querySelector("#refresh");
+    const update = document.querySelector("#update");
+
+    if (fault === "focus") document.querySelector("#details").tabIndex = -1;
+    if (fault === "control") document.querySelector("#shortlist").setAttribute("aria-label", "Miscellaneous option");
+    if (fault === "status") update.removeAttribute("role");
+    if (fault === "axe") {
+      const button = document.createElement("button");
+      button.id = "unnamed-action";
+      document.querySelector("main").append(button);
+    }
+
+    refresh.addEventListener("click", () => {
+      const totals = { focus: 2, control: 3, status: 4 };
+      window.setTimeout(() => {
+        update.textContent = `Candidate results updated. ${totals[fault] ?? 1} displayed.`;
+      }, 700);
+    });
+  </script>
+</body>
+</html>

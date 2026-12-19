@@ -1,0 +1,34 @@
+import { resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { readJson, writeJson } from "./files.mjs";
+import { writeHtmlReport } from "./reporting.mjs";
+import { writeViolations } from "./violations.mjs";
+
+try {
+  const { positionals, values } = parseArgs({
+    allowPositionals: true,
+    options: {
+      format: { type: "string", default: "html" },
+      output: { type: "string" },
+      title: { type: "string", default: "Accessibility audit" },
+    },
+  });
+  if (!positionals.length || !["html", "json", "xlsx"].includes(values.format)) {
+    throw new Error("Usage: npm run report -- [--format html|json|xlsx] [--output path] run.json [another-run.json]");
+  }
+  const entries = await Promise.all(positionals.map(async (source) => {
+    const run = await readJson(source);
+    if (run.schemaVersion !== 1 && !Array.isArray(run.checks)) throw new Error(`Expected individual audit evidence in ${source}.`);
+    return { run, source };
+  }));
+  const output = values.output ?? `results/export.${values.format}`;
+  if (values.format === "html") {
+    const workbook = await writeViolations(`${output.replace(/\.html$/i, "")}-violations.xlsx`, entries);
+    await writeHtmlReport(output, entries, values.title, { workbook });
+  } else if (values.format === "xlsx") await writeViolations(output, entries);
+  else await writeJson(output, entries.map(({ run }) => run));
+  console.log(resolve(output));
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 2;
+}

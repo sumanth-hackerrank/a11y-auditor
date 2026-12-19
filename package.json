@@ -1,0 +1,31 @@
+{
+  "name": "deque-a11y-auditor",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "audit": "node src/audit.mjs",
+    "test": "node --test test/*.test.mjs",
+    "verify:browser": "node test/verify-fixture.mjs --browser-only && node test/verify-report.mjs && node test/verify-suite.mjs && node test/verify-discovery.mjs",
+    "verify:native": "node test/verify-fixture.mjs",
+    "plan": "node src/plan.mjs",
+    "suite": "node src/suite.mjs",
+    "report": "node src/report.mjs",
+    "auth": "node src/auth.mjs",
+    "discover": "node src/discover.mjs"
+  },
+  "dependencies": {
+    "@guidepup/guidepup": "0.41.0",
+    "ai": "6.0.351",
+    "axe-core": "4.14.1",
+    "playwright": "1.66.0",
+    "xlsx-populate": "1.21.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@guidepup/setup": "0.30.0"
+  }
+}

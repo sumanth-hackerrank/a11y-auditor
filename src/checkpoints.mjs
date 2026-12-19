@@ -1,0 +1,65 @@
+import { z } from "zod";
+
+export const checkpoints = {
+  focus: { id: "2.4.3.a", title: "Focus Order", description: "Keyboard focus follows an order that preserves meaning and operation.", help: "Keep tab order logical and move focus to the appropriate target after an interaction.", url: "https://media.dequeuniversity.com/public/en/docs/deque_web_accessibility_checklist.pdf#page=13", severity: "Serious", tags: ["wcag2a", "wcag243", "keyboard"] },
+  control: { id: "4.1.2.a", title: "Name, Role, Value", description: "Assistive technology can determine the control's name, role, state, and value.", help: "Use native semantics and supply the correct programmatic label, state, and value.", url: "https://media.dequeuniversity.com/public/en/docs/deque_web_accessibility_checklist.pdf#page=33", severity: "Serious", tags: ["wcag2a", "wcag412", "screen-reader"] },
+  status: { id: "4.1.3.a", title: "Status Messages", description: "Assistive technology can announce a status message without moving keyboard focus to it.", help: "Expose status changes with an appropriate live region or status role.", url: "https://dequeuniversity.com/resources/wcag2.1/4.1.3-status-changes", severity: "Moderate", tags: ["wcag21aa", "wcag413", "screen-reader"] },
+};
+
+const text = z.string().trim().min(1);
+const phrases = z.array(text).min(1);
+export const keys = ["Tab", "Shift+Tab", "Enter", "Space", "Escape", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"];
+export const impactLevels = ["Critical", "Serious", "Moderate", "Minor"];
+const control = z.strictObject({
+  name: phrases.optional(),
+  role: phrases.optional(),
+  state: phrases.optional(),
+  value: phrases.optional(),
+  reject: phrases.optional(),
+}).refine(({ name, role, state, value }) => name || role || state || value, {
+  message: "A control check needs a name, role, state, or value expectation.",
+});
+
+const step = z.strictObject({
+  key: z.enum(keys),
+  focus: text.optional(),
+  control: control.optional(),
+  status: z.strictObject({ selector: text, message: text }).optional(),
+}).refine(({ focus, control, status }) => focus || control || status, {
+  message: "A step needs a focus, control, or status check.",
+}).refine(({ control, status }) => !(control && status), {
+  message: "Use separate steps for control speech and status speech.",
+});
+
+export const planSchema = z.strictObject({
+  name: text,
+  tags: z.array(text).optional(),
+  impact: z.partialRecord(z.enum(Object.values(checkpoints).map(({ id }) => id)), z.enum(impactLevels)).optional(),
+  steps: z.array(step).min(1).max(100),
+});
+
+function words(text) {
+  return ` ${text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+}
+
+export function containsPhrase(utterances, phrase) {
+  const expected = words(phrase).trim();
+  return Boolean(expected) && words(utterances.join(" ")).includes(` ${expected} `);
+}
+
+export function matchesControlSpeech(utterances, { reject = [], ...expected }) {
+  return Object.values(expected).every((alternatives) =>
+    alternatives.some((phrase) => containsPhrase(utterances, phrase)),
+  ) && reject.every((phrase) => !containsPhrase(utterances, phrase));
+}
+
+export function summarize(checks) {
+  return Object.values(checkpoints).map(({ id, title }) => {
+    const results = checks.filter((check) => check.id === id);
+    let result = "not-tested";
+    if (results.some((check) => check.result === "fail")) result = "fail";
+    else if (results.some((check) => check.result === "blocked")) result = "blocked";
+    else if (results.length > 0) result = "pass";
+    return { id, title, result, checks: results.length };
+  });
+}

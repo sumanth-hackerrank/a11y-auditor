@@ -1,0 +1,90 @@
+import { randomUUID } from "node:crypto";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { z } from "zod";
+import { readJson, writeJson } from "./files.mjs";
+import { writeHtmlReport } from "./reporting.mjs";
+import { writeViolations } from "./violations.mjs";
+import { createAuditSession, runAudit } from "./audit.mjs";
+
+const text = z.string().trim().min(1);
+const suiteSchema = z.strictObject({
+  name: text,
+  cases: z.array(z.strictObject({
+    id: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+    role: text,
+    plan: text,
+    url: text.optional(),
+    ready: text.optional(),
+    storageState: text.optional(),
+    shareUrl: text.optional(),
+    artifactBaseUrl: text.optional(),
+  })).min(1),
+}).refine(({ cases }) => new Set(cases.map(({ id }) => id)).size === cases.length, "Case IDs must be unique.");
+
+try {
+  const { values } = parseArgs({
+    options: {
+      config: { type: "string", default: fileURLToPath(new URL("../cases/suite.json", import.meta.url)) },
+      output: { type: "string", default: "results/suite" },
+      role: { type: "string" },
+      "browser-only": { type: "boolean" },
+      "mac-driver": { type: "string" },
+    },
+  });
+  const configPath = resolve(values.config);
+  const relativeToConfig = (path) => resolve(dirname(configPath), path);
+  const suite = suiteSchema.parse(await readJson(configPath));
+  const selected = suite.cases.filter(({ role }) => !values.role || role === values.role);
+  if (selected.length === 0) throw new Error(`No cases matched role "${values.role}".`);
+
+  const entries = [];
+  const statuses = [];
+  const runDirectory = join(resolve(values.output), "runs", randomUUID());
+  const session = createAuditSession({ browserOnly: values["browser-only"], macDriver: values["mac-driver"] });
+  try {
+    for (const entry of selected) {
+      const source = join(runDirectory, `${entry.id}.json`);
+      let run;
+      try {
+        const audit = await runAudit({
+          case: relativeToConfig(entry.plan), role: entry.role, report: source,
+          url: entry.url, ready: entry.ready,
+          "storage-state": entry.storageState && relativeToConfig(entry.storageState),
+          "share-url": entry.shareUrl, "artifact-base-url": entry.artifactBaseUrl,
+          "mac-driver": values["mac-driver"], "browser-only": values["browser-only"],
+        }, session);
+        statuses.push(audit.code);
+        run = audit.report;
+      } catch (error) {
+        run = { case: entry.id, role: entry.role, result: "runner-error", errors: [error.message] };
+        statuses.push(2);
+        await writeJson(source, run);
+      }
+      entries.push({ source, run });
+    }
+  } finally {
+    await session.close().catch((error) => {
+      statuses.push(2);
+      console.error(`Session cleanup failed: ${error.message}`);
+    });
+  }
+  const result = statuses.includes(2) ? "runner-error" : statuses.includes(1) ? "fail"
+    : values["browser-only"] ? "browser-only" : "pass";
+  const summaryPath = await writeJson(join(values.output, "suite.json"), {
+    name: suite.name,
+    result,
+    runs: entries.map(({ source, run }) => ({
+      case: run.case, role: run.role, reader: run.screenReader, result: run.result, evidence: relative(resolve(values.output), source),
+    })),
+  });
+  const htmlPath = join(values.output, "index.html");
+  const workbook = await writeViolations(join(values.output, "violations.xlsx"), entries);
+  await writeHtmlReport(htmlPath, entries, suite.name, { workbook });
+  console.log(`Suite ${result}. Open ${resolve(htmlPath)}. Evidence index ${summaryPath}.`);
+  process.exitCode = result === "runner-error" ? 2 : result === "fail" ? 1 : 0;
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 2;
+}
