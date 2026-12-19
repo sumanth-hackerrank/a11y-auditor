@@ -21,6 +21,8 @@ on:
 
 permissions:
   contents: read
+  # Lets GITHUB_TOKEN call GitHub Models, which is free, for the optional AI checks.
+  models: read
 
 env:
   # The ARIA-AT tests that were current when this workflow was written. Update to measure newer tests.
@@ -66,9 +68,14 @@ jobs:
       - name: Measure agreement with ARIA-AT human results
         shell: bash
         env:
-          # Optional AI checks. Without these, only the phrase checks run.
+          # AI checks use GitHub Models for free. Set the repository variables A11Y_AI_PROVIDER and
+          # A11Y_AI_MODEL, and a secret such as GEMINI_API_KEY, to use another provider.
+          A11Y_AI_PROVIDER: ${{ vars.A11Y_AI_PROVIDER || 'github' }}
+          A11Y_AI_MODEL: ${{ vars.A11Y_AI_MODEL }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
-          A11Y_JUDGE_MODEL: ${{ vars.A11Y_JUDGE_MODEL }}
           PLANS: ${{ inputs.plans }}
           LIMIT: ${{ inputs.limit }}
         run: |

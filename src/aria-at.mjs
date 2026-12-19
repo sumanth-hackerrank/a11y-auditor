@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { containsPhrase } from "./checkpoints.mjs";
 import { maximalPhrases } from "./screen-readers.mjs";
+import { resolveAi } from "./ai-models.mjs";
 
 export { maximalPhrases };
 
@@ -465,45 +466,65 @@ export async function runScenario(page, reader, address, scenario, timing = {}) 
 export async function runSafariScenario(safari, reader, address, scenario, timing = {}) {
   await safari.open(address);
   await safari.front();
-  // A real click on the setup button runs the setup and puts keyboard focus in the page.
-  const clicked = await safari.click(".button-run-test-setup").catch(() => false);
-  await delay(300);
-  const state = async () => JSON.parse(await safari.evaluate("JSON.stringify({ focused: document.hasFocus(), setupDone: !document.querySelector('.button-run-test-setup') || document.querySelector('.button-run-test-setup').disabled })"));
-  let { focused, setupDone } = await state();
-  if (!setupDone) await safari.evaluate("document.querySelector('.button-run-test-setup')?.click(); 'ok'");
-  if (!focused && !clicked) {
-    // Pages without setup still need focus in the page. A click on the main heading changes nothing else.
-    await safari.click("h1, h2, h3, main, body").catch(() => false);
-    await delay(200);
-    ({ focused } = await state());
-  }
-  if (!focused) throw new Error("Safari kept keyboard focus outside the page, so the key would not reach it.");
+  const focused = async () => (await safari.evaluate("String(document.hasFocus())")) === "true";
+  if (!await focused()) await safari.focusPage();
+  if (!await focused()) throw new Error("Safari kept keyboard focus outside the page, so the key would not reach it.");
+  await safari.evaluate("document.querySelector('.button-run-test-setup')?.click(); 'ok'");
   await delay(timing.settleMs ?? 600);
   await reader.clearSpokenPhraseLog();
   await safari.press(scenario.key);
   return listen(reader, timing);
 }
 
-// Checks that VoiceOver announces a focus change in Safari before any scenario counts.
+// Finds which keys move to a link in this Safari, and checks that VoiceOver announces it.
 async function verifySafariCapture(safari, reader, serverUrl) {
-  const probe = new URL("__speech-probe.html", serverUrl).href;
-  await safari.open(probe);
-  for (let attempt = 0; attempt < 3; attempt++) {
+  await safari.open(new URL("__speech-probe.html", serverUrl).href);
+  await safari.front();
+  if ((await safari.evaluate("String(document.hasFocus())")) !== "true") await safari.focusPage();
+  for (const modifier of [null, "Alt"]) {
+    safari.tabModifier = modifier;
     await safari.evaluate("document.getElementById('probe-start').focus(); 'ok'");
     await delay(400);
     await reader.clearSpokenPhraseLog();
     await safari.press("Tab");
-    const heard = await listen(reader, { quietMs: 800, maxMs: 4000 });
-    if (heard.some((phrase) => /speech capture probe/i.test(phrase))) return;
-    if (attempt === 2) throw new Error(`VoiceOver did not announce the probe in Safari. It said: ${JSON.stringify(heard)}.`);
+    const heard = await listen(reader, { quietMs: 1000, maxMs: 5000 });
+    const reached = (await safari.evaluate("document.activeElement && document.activeElement.id")) === "probe-link";
+    if (reached && heard.some((phrase) => /speech capture probe/i.test(phrase))) {
+      console.log(`Safari moves to links with ${modifier ? "Option+Tab" : "Tab"}, and VoiceOver announced the probe.`);
+      return;
+    }
+    console.log(`With ${modifier ? "Option+Tab" : "Tab"}, focus ${reached ? "reached" : "did not reach"} the link and VoiceOver said ${JSON.stringify(heard)}.`);
   }
+  throw new Error("Safari did not move focus to a link, or VoiceOver did not announce it.");
+}
+
+// Asks the AI judge about the captured speech, a few scenarios per request, spaced out for free tiers.
+async function judgeWithAi(rows, ai, at, batchSize) {
+  const { judgeSpeechBatch } = await import("./ai-recipes.mjs");
+  const pending = rows.filter((row) => row.captured.length && row.assertions.some((item) => item.scored !== false));
+  let failures = 0;
+  for (let start = 0; start < pending.length; start += batchSize) {
+    const batch = pending.slice(start, start + batchSize);
+    const begun = Date.now();
+    try {
+      const results = await judgeSpeechBatch({ model: ai.model, screenReader: at, items: batch.map((row) => ({ speech: row.captured, assertions: row.assertions.map(({ text }) => text) })) });
+      batch.forEach((row, index) => row.assertions.forEach((item, slot) => { item.fromAi = results[index][slot]?.conveyed ?? null; item.aiReason = results[index][slot]?.reason; }));
+    } catch (error) {
+      failures++;
+      for (const row of batch) row.aiError = error.message.slice(0, 200);
+      console.log(`AI check failed for scenarios ${start + 1}-${start + batch.length}: ${error.message.slice(0, 200)}`);
+    }
+    const wait = ai.minIntervalMs - (Date.now() - begun);
+    if (wait > 0 && start + batchSize < pending.length) await delay(wait);
+  }
+  console.log(`AI checks done for ${pending.length} scenarios in ${Math.ceil(pending.length / batchSize)} requests, ${failures} failed.`);
 }
 
 async function main() {
   const { values } = parseArgs({ options: {
     "aria-at": { type: "string" }, at: { type: "string" }, output: { type: "string", default: "results/aria-at" },
     plans: { type: "string" }, limit: { type: "string" }, reports: { type: "string" }, "save-reports": { type: "string" },
-    "judge-model": { type: "string" }, browser: { type: "string", default: "chromium" }, "quiet-ms": { type: "string", default: "1000" }, "max-ms": { type: "string", default: "6000" },
+    "ai-provider": { type: "string" }, "ai-model": { type: "string" }, "ai-batch": { type: "string", default: "6" }, browser: { type: "string", default: "chromium" }, "quiet-ms": { type: "string", default: "1000" }, "max-ms": { type: "string", default: "6000" },
   } });
   if (!values["aria-at"]) throw new Error("Pass --aria-at with the path of a w3c/aria-at checkout.");
   const at = values.at ?? { darwin: "voiceover", win32: "nvda" }[process.platform];
@@ -526,13 +547,12 @@ async function main() {
   if (!queue.length) throw new Error(`No ARIA-AT scenario has both a local test page and a final ${at} result.`);
   console.log(`${queue.length} Tab and Shift+Tab scenarios from ${new Set(queue.map(({ directory }) => directory)).size} plans have a human ${at} result.`);
 
-  const modelId = values["judge-model"] ?? process.env.A11Y_JUDGE_MODEL;
-  const judge = modelId && (process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_OIDC_TOKEN) ? (await import("./ai-recipes.mjs")).judgeSpeech : null;
-  if (modelId && !judge) console.log("Skipped the AI checks: set AI_GATEWAY_API_KEY to run them.");
+  const ai = await resolveAi({ ...process.env, ...(values["ai-provider"] && { A11Y_AI_PROVIDER: values["ai-provider"] }), ...(values["ai-model"] && { A11Y_AI_MODEL: values["ai-model"] }) });
+  console.log(ai.model ? `AI checks with ${ai.label}.` : `No AI checks: ${ai.reason}`);
 
   const testsFolder = join(values["aria-at"], "tests");
   const server = await serveFolder(testsFolder, {
-    "/__speech-probe.html": '<!doctype html><html lang="en"><title>Speech check</title><button id="probe-start">Start probe</button><button>Speech capture probe maple</button></html>',
+    "/__speech-probe.html": '<!doctype html><html lang="en"><title>Speech check</title><button id="probe-start">Start probe</button><a id="probe-link" href="#probe">Speech capture probe maple</a></html>',
   });
   const rows = [];
   let browserName = "";
@@ -547,17 +567,9 @@ async function main() {
       }
       const speech = row.captured.join(". ");
       row.recall = recall(scenario.human.output, speech);
-      let aiVerdicts = null;
-      if (judge && row.captured.length && scenario.human.assertions.length) {
-        try {
-          aiVerdicts = await judge({ model: modelId, screenReader: at, speech: row.captured, assertions: scenario.human.assertions.map(({ text }) => text) });
-        } catch (error) {
-          row.aiError = error.message.slice(0, 200);
-        }
-      }
       row.assertions = scenario.human.assertions.map(({ text, priority, passed }, item) => ({
         text, priority, scored: scored(scenario, text), human: passed, fromHumanOutput: judgeAssertion(text, scenario.human.output),
-        fromCapture: row.captured.length ? judgeAssertion(text, speech) : false, fromAi: aiVerdicts?.[item]?.conveyed ?? null,
+        fromCapture: row.captured.length ? judgeAssertion(text, speech) : false, fromAi: null,
       }));
       rows.push(row);
       console.log(`${index + 1}/${queue.length} ${scenario.directory} | ${scenario.title} | ${scenario.key} | recall ${row.recall === null ? "n/a" : row.recall.toFixed(2)} | heard: ${row.error ? `error ${row.error}` : flat(row.captured.join(" / "))} | person heard: ${flat(withoutHints(scenario.human.output))}`);
@@ -601,6 +613,7 @@ async function main() {
     await server.close();
   }
 
+  if (ai.model) await judgeWithAi(rows, ai, at, Number(values["ai-batch"]));
   const summary = summarizeAccuracy(rows);
   const meta = { reports: new Set(queue.map(({ human: item }) => item.reportId)).size, source: ariaAtEndpoint, browser: `Run with ${browserName}; ARIA-AT ${at === "nvda" ? "NVDA results use Chrome" : "VoiceOver results mostly use Safari"}` };
   const label = values.browser === "safari" ? `${at}-safari` : at;
@@ -612,8 +625,11 @@ async function main() {
   console.log(markdown);
   console.log(`ACCURACY_SUMMARY ${JSON.stringify({ at, browser: browserName, ...summary })}`);
   for (const row of rows) {
+    for (const item of row.assertions.filter((entry) => entry.scored !== false && typeof entry.fromAi === "boolean" && entry.fromAi !== entry.human)) {
+      console.log(`AI_DISAGREE ${at} | ${row.directory} | ${row.title} | ${item.text} | person: ${item.human} | AI: ${item.fromAi} (${item.aiReason ?? ""}) | phrase check: ${item.fromCapture} | captured: ${row.captured.join(" / ").replace(/\s+/g, " ")}`);
+    }
     for (const item of row.assertions.filter((entry) => entry.scored !== false && typeof entry.fromCapture === "boolean" && entry.fromCapture !== entry.human)) {
-      console.log(`DISAGREE ${at} | ${row.directory} | ${row.title} | ${item.text} | person: ${item.human} | phrase check on their output: ${item.fromHumanOutput} | on capture: ${item.fromCapture} | person heard: ${withoutHints(row.human.output).replace(/\s+/g, " ")} | captured: ${row.captured.join(" / ").replace(/\s+/g, " ")}`);
+      console.log(`DISAGREE ${at} | ${row.directory} | ${row.title} | ${item.text} | person: ${item.human} | phrase check on their output: ${item.fromHumanOutput} | on capture: ${item.fromCapture} | AI: ${item.fromAi} | person heard: ${withoutHints(row.human.output).replace(/\s+/g, " ")} | captured: ${row.captured.join(" / ").replace(/\s+/g, " ")}`);
     }
   }
   process.exitCode = summary.captured === 0 ? 2 : 0;

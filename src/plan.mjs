@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { readJson, writeJson } from "./files.mjs";
 import { approveDraft, draftPlan } from "./planner.mjs";
+import { resolveAi } from "./ai-models.mjs";
 import { planSchema } from "./checkpoints.mjs";
 
 try {
@@ -28,15 +29,13 @@ try {
     const result = approveDraft(await readJson(values.approve), await readFile(values.input, "utf8"));
     console.log(`Saved reviewed plan ${await writeJson(values.output, result)}`);
   } else {
-    const model = values.model ?? process.env.A11Y_PLAN_MODEL;
-    if (!values.input || !values.catalog || !values.output || !model) {
-      throw new Error("Set A11Y_PLAN_MODEL and pass --input, --catalog, and --output. The model must be a gateway provider/model ID.");
-    }
-    if (!process.env.AI_GATEWAY_API_KEY && !process.env.VERCEL_OIDC_TOKEN) {
-      throw new Error("Set AI_GATEWAY_API_KEY or VERCEL_OIDC_TOKEN for plan generation.");
-    }
+    if (!values.input || !values.catalog || !values.output) throw new Error("Pass --input, --catalog, and --output.");
+    // A11Y_PLAN_MODEL keeps working with the AI Gateway. Any provider from docs/11-accuracy-and-ai.md works too.
+    const planModel = values.model ?? process.env.A11Y_PLAN_MODEL;
+    const ai = await resolveAi({ ...process.env, ...(planModel && { A11Y_AI_MODEL: planModel }) });
+    if (!ai.model) throw new Error(`${ai.reason} See docs/11-accuracy-and-ai.md.`);
     const plan = await draftPlan({
-      model,
+      model: ai.model,
       description: await readFile(values.input, "utf8"),
       catalog: await readJson(values.catalog),
     });

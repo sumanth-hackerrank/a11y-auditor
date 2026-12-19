@@ -1,8 +1,8 @@
 // Optional AI checks. Each recipe sends only speech text and expectations to the model, never page
 // content or credentials, and returns structured, validated answers. Nothing here turns a result into
 // a pass: an AI verdict is a second opinion that a person confirms.
-import { generateText, Output } from "ai";
 import { z } from "zod";
+import { generateJson } from "./ai-models.mjs";
 
 const verdictSchema = z.strictObject({
   verdicts: z.array(z.strictObject({
@@ -14,36 +14,60 @@ const verdictSchema = z.strictObject({
 
 const readerNames = { nvda: "NVDA", voiceover: "VoiceOver on macOS", jaws: "JAWS" };
 
+const judgeSystem = [
+  "You check screen reader announcements for accessibility testing.",
+  "For each numbered assertion, decide only from the announcement text whether the screen reader conveyed it.",
+  "Accept the screen reader's usual wording for roles and states, for example 'check box' or 'tick box' for checkbox, 'unticked' for not checked, 'grouping' for group, 'selected' for a checked radio button.",
+  "A name, value, or position is conveyed only if its words are present. Do not assume anything that was not spoken.",
+  "For an assertion that says something is NOT conveyed, answer conveyed: true when it was correctly left out.",
+  "Answer every assertion once, with a short reason.",
+].join(" ");
+
+const batchSchema = z.strictObject({
+  results: z.array(z.strictObject({
+    item: z.number().int().min(0),
+    verdicts: z.array(z.strictObject({ index: z.number().int().min(0), conveyed: z.boolean(), reason: z.string() })),
+  })),
+});
+
+const inOrder = (assertions, verdicts) => {
+  const byIndex = new Map((verdicts ?? []).map((verdict) => [verdict.index, verdict]));
+  return assertions.map((_, index) => {
+    const verdict = byIndex.get(index);
+    return verdict ? { conveyed: verdict.conveyed, reason: verdict.reason } : { conveyed: null, reason: "The model gave no answer." };
+  });
+};
+
+// Recipe 1 for many announcements in one request, which keeps within the request limits of free tiers.
+// items: [{ speech: [..], assertions: [..] }]. Returns one list of verdicts for each item, in order.
+export async function judgeSpeechBatch({ model, screenReader, items, timeoutMs = 90_000 }) {
+  if (!items.length) return [];
+  const output = await generateJson({
+    model, timeoutMs, maxOutputTokens: 6000, schema: batchSchema,
+    system: `${judgeSystem} Each numbered item is a separate announcement with its own assertions. Answer every item.`,
+    prompt: JSON.stringify({
+      screenReader: readerNames[screenReader] ?? screenReader,
+      items: items.map(({ speech, assertions }, item) => ({ item, announcement: speech, assertions: assertions.map((text, index) => ({ index, text })) })),
+    }),
+  });
+  const byItem = new Map(output.results.map((result) => [result.item, result.verdicts]));
+  return items.map(({ assertions }, item) => inOrder(assertions, byItem.get(item)));
+}
+
 // Recipe 1: decides, for each expectation such as "Role 'checkbox' is conveyed", whether the captured
 // announcement conveys it. Screen readers word things differently ("check box", "tick box"), which a
 // phrase list misses and a model can recognise.
 export async function judgeSpeech({ model, screenReader, speech, assertions, timeoutMs = 45_000 }) {
   if (!assertions.length) return [];
-  const { output } = await generateText({
-    model,
-    maxRetries: 1,
-    maxOutputTokens: 2000,
-    abortSignal: AbortSignal.timeout(timeoutMs),
-    output: Output.object({ schema: verdictSchema }),
-    system: [
-      "You check screen reader announcements for accessibility testing.",
-      "For each numbered assertion, decide only from the announcement text whether the screen reader conveyed it.",
-      "Accept the screen reader's usual wording for roles and states, for example 'check box' or 'tick box' for checkbox, 'unticked' for not checked, 'grouping' for group.",
-      "A name, value, or position is conveyed only if its words are present. Do not assume anything that was not spoken.",
-      "For an assertion that says something is NOT conveyed, answer conveyed: true when it was correctly left out.",
-      "Answer every assertion once, with a short reason.",
-    ].join(" "),
+  const output = await generateJson({
+    model, timeoutMs, schema: verdictSchema, system: judgeSystem,
     prompt: JSON.stringify({
       screenReader: readerNames[screenReader] ?? screenReader,
       announcement: speech,
       assertions: assertions.map((text, index) => ({ index, text })),
     }),
   });
-  const byIndex = new Map(output.verdicts.map((verdict) => [verdict.index, verdict]));
-  return assertions.map((_, index) => {
-    const verdict = byIndex.get(index);
-    return verdict ? { conveyed: verdict.conveyed, reason: verdict.reason } : { conveyed: null, reason: "The model gave no answer." };
-  });
+  return inOrder(assertions, output.verdicts);
 }
 
 // Builds plain-language assertions from a control expectation in a test plan.
@@ -67,12 +91,8 @@ const reviewSchema = z.strictObject({
 // Recipe 2: says whether an announcement makes sense to someone who cannot see the page, for
 // example a name that only says "button" or repeats itself, and suggests a better one.
 export async function reviewAnnouncement({ model, screenReader, speech, context = "", timeoutMs = 45_000 }) {
-  const { output } = await generateText({
-    model,
-    maxRetries: 1,
-    maxOutputTokens: 1000,
-    abortSignal: AbortSignal.timeout(timeoutMs),
-    output: Output.object({ schema: reviewSchema }),
+  return generateJson({
+    model, timeoutMs, maxOutputTokens: 1000, schema: reviewSchema,
     system: [
       "You review what a screen reader announced when keyboard focus reached a control.",
       "Judge whether a blind user could tell what the control is, what it does, and its state.",
@@ -81,12 +101,11 @@ export async function reviewAnnouncement({ model, screenReader, speech, context 
     ].join(" "),
     prompt: JSON.stringify({ screenReader: readerNames[screenReader] ?? screenReader, announcement: speech, context }),
   });
-  return output;
 }
 
 // Runs both recipes on the control and status checks of an audit report that captured speech.
 // Adds an aiReview to each, and leaves every result as it was.
-export async function reviewReport(report, { model, limit = 40 } = {}) {
+export async function reviewReport(report, { model, label, limit = 40 } = {}) {
   let reviewed = 0;
   for (const check of report.checks ?? []) {
     if (reviewed >= limit || !check.announcements?.length) continue;
@@ -99,9 +118,9 @@ export async function reviewReport(report, { model, limit = 40 } = {}) {
       const review = check.id === "4.1.2.a"
         ? await reviewAnnouncement({ model, screenReader: report.screenReader, speech: check.announcements, context: `Expected: ${assertions.join("; ")}` })
         : null;
-      check.aiReview = { model: String(model), assertions: assertions.map((text, index) => ({ text, ...verdicts[index] })), ...(review && { announcement: review }) };
+      check.aiReview = { model: label ?? String(model?.modelId ?? model?.label ?? model), assertions: assertions.map((text, index) => ({ text, ...verdicts[index] })), ...(review && { announcement: review }) };
     } catch (error) {
-      check.aiReview = { model: String(model), error: error.message.slice(0, 300) };
+      check.aiReview = { model: label ?? String(model?.modelId ?? model?.label ?? model), error: error.message.slice(0, 300) };
     }
   }
   return reviewed;

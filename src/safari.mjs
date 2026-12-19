@@ -29,6 +29,9 @@ const keyCodes = { Tab: 48, Space: 49, Enter: 36, Escape: 53, ArrowLeft: 123, Ar
 
 export function safariBrowser() {
   let version = "";
+  // Safari moves to links with Tab only when "Press Tab to highlight each item" is on. Otherwise
+  // Option+Tab does that, so a probe decides which keys stand for Tab.
+  let tabModifier = null;
   const run = (code) => osascript(`tell application "Safari" to do JavaScript ${literal(code)} in front document`);
   return {
     name: "safari",
@@ -55,25 +58,33 @@ export function safariBrowser() {
       throw new Error(`Safari did not finish loading ${url}.`);
     },
     evaluate: (code) => run(code),
-    // A real mouse click on an element. Unlike a click from JavaScript, it also gives the page itself
-    // keyboard focus, which Safari can otherwise leave in its toolbar after a page loads.
-    async click(selector) {
-      const at = await run(`(() => { const element = document.querySelector(${JSON.stringify(selector)}); if (!element) return ""; element.scrollIntoView({ block: "center" });
-        const box = element.getBoundingClientRect(); const chrome = Math.max(0, window.outerHeight - window.innerHeight);
-        return Math.round(window.screenX + (window.outerWidth - window.innerWidth) / 2 + box.left + box.width / 2) + "," + Math.round(window.screenY + chrome + box.top + box.height / 2); })()`);
-      if (!/^\d+,\d+$/.test(at)) return false;
-      await osascript(`tell application "System Events" to tell process "Safari" to click at {${at}}`);
-      return true;
-    },
     async front() {
       await osascript('tell application "Safari" to activate');
     },
+    set tabModifier(value) {
+      tabModifier = value;
+    },
+    get tabModifier() {
+      return tabModifier;
+    },
     // A real key press through System Events, which VoiceOver hears like a person's.
-    async press(key) {
-      const [modifier, name] = key.includes("+") ? key.split("+") : [null, key];
+    async press(key, { raw = false } = {}) {
+      const parts = key.split("+");
+      const name = parts.pop();
       if (!Object.hasOwn(keyCodes, name)) throw new Error(`Safari runs do not support the key ${key}.`);
-      const using = modifier ? ` using ${{ Shift: "shift", Alt: "option", Control: "control", Meta: "command" }[modifier]} down` : "";
+      const modifiers = new Set(parts);
+      if (name === "Tab" && tabModifier && !raw) modifiers.add(tabModifier);
+      const names = { Shift: "shift", Alt: "option", Control: "control", Meta: "command" };
+      const using = modifiers.size ? ` using {${[...modifiers].map((item) => `${names[item]} down`).join(", ")}}` : "";
       await osascript(`tell application "System Events" to key code ${keyCodes[name]}${using}`);
+    },
+    // After a load, Safari can leave keyboard focus in its toolbar. From the address bar, Tab enters the page.
+    async focusPage() {
+      await osascript('tell application "Safari" to activate');
+      await osascript('tell application "System Events" to key code 37 using {command down}');
+      await delay(300);
+      await this.press("Tab");
+      await delay(300);
     },
     async close() {
       await osascript('tell application "Safari" to quit').catch(() => {});

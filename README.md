@@ -30,6 +30,18 @@ Open `results/suite/index.html`. For an example failure with a screenshot and an
 
 To test a whole site without writing test files, use the [automatic mode](docs/10-automatic-mode.md).
 
+## Optional AI checks
+
+AI checks give a second opinion on what a screen reader announced. They never change a result, and they can run for free:
+
+```sh
+A11Y_AI_PROVIDER=cli:claude npm run ai-review -- results/voiceover.json   # Claude Code, already signed in
+A11Y_AI_PROVIDER=ollama npm run ai-review -- results/voiceover.json       # Ollama on this computer
+A11Y_AI_PROVIDER=github GITHUB_MODELS_TOKEN=... npm run ai-review -- results/nvda.json
+```
+
+`cli:gemini`, `cli:codex`, `gemini`, and `groq` work too. In GitHub Actions they use GitHub Models with no setup. See [step 11](docs/11-accuracy-and-ai.md).
+
 The [testing guides](docs/guides/README.md) explain what to test, how to test it, and how to fix it. They include the [architecture](docs/guides/architecture.md).
 
 The project tests explicit expectations for the three checkpoints and the states the plan reaches. A full accessibility audit also requires coverage of other states and checkpoints and human judgment where applicable.

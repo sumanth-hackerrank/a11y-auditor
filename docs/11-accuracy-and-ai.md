@@ -27,14 +27,35 @@ The [Screen reader accuracy workflow](../.github/workflows/screen-reader-accurac
 
 ## AI checks
 
-The AI checks are optional. They use the [AI SDK](https://ai-sdk.dev) through the AI Gateway, like plan drafting. Set `AI_GATEWAY_API_KEY` and `A11Y_JUDGE_MODEL` to a gateway provider/model ID that supports structured output. Only announcement text and expectations are sent, never page content, screenshots, or credentials.
+The AI checks are optional, and the scripted results never depend on them. Choose a provider with `A11Y_AI_PROVIDER`, and a model with `A11Y_AI_MODEL` if you want another than the default. Only announcement text and expectations are sent, never page content, screenshots, or credentials.
+
+| Provider | `A11Y_AI_PROVIDER` | What you need | Default model |
+| --- | --- | --- | --- |
+| GitHub Models, free | `github` | `GITHUB_TOKEN` in GitHub Actions with `models: read`, or locally a personal access token with the Models permission in `GITHUB_MODELS_TOKEN` | `openai/gpt-4.1-mini` |
+| Ollama on your computer, free | `ollama` | [Ollama](https://ollama.com) running, and `ollama pull qwen2.5:7b`. `OLLAMA_HOST` if it is not on this computer | `qwen2.5:7b` |
+| Google Gemini, free tier | `gemini` | `GEMINI_API_KEY` from Google AI Studio | `gemini-2.5-flash` |
+| Groq, free tier | `groq` | `GROQ_API_KEY` from the Groq console | `llama-3.3-70b-versatile` |
+| An AI command line tool you already use | `cli:claude`, `cli:gemini`, `cli:codex`, or `cli:ollama` | The tool installed and signed in. No API key | The tool's own default |
+| Vercel AI Gateway | `gateway` | `AI_GATEWAY_API_KEY`, and a gateway model ID in `A11Y_AI_MODEL` | none |
+
+For a command line tool, the prompt goes in on standard input and the JSON answer is read from its output: `claude -p` for Claude Code, `gemini` for Gemini CLI, `codex exec -` for Codex, and `ollama run <model> --format json`. Set `A11Y_AI_CLI` if the command has another name or path. When the tool is missing, the AI step is skipped with a message and everything else runs.
+
+```sh
+# On a Mac where Claude Code is installed and signed in
+A11Y_AI_PROVIDER=cli:claude npm run ai-review -- results/voiceover.json
+
+# With Ollama
+ollama pull qwen2.5:7b
+A11Y_AI_PROVIDER=ollama npm run aria-at -- --aria-at ../aria-at --plans checkbox
+```
 
 | Recipe | What it does | Where |
 | --- | --- | --- |
-| Judge speech | Decides for each expectation whether an announcement conveys it, accepting each reader's own wording, such as "tick box" | `judgeSpeech` in `src/ai-recipes.mjs` |
+| Judge speech | Decides for each expectation whether an announcement conveys it, accepting each reader's own wording, such as "tick box". The accuracy run sends a few scenarios per request, to stay within free limits | `judgeSpeech` and `judgeSpeechBatch` in `src/ai-recipes.mjs` |
 | Review an announcement | Says whether someone who cannot see the page could tell what a control is and does, lists problems, and suggests a better announcement | `reviewAnnouncement` |
 | Review a report | Runs both on the speech checks of a saved audit report and adds `aiReview` to each | `npm run ai-review -- results/nvda.json` |
+| Draft a test plan | Turns a written QA case into a draft plan for a person to review, as in [step 2](02-authoring.md) | `npm run plan` |
 
 An AI answer never changes a result. It is a second opinion for the person who reviews an inconclusive or failed check. The accuracy run measures how often the judge agrees with the people who recorded ARIA-AT results, so you can decide how far to trust it.
 
-In GitHub Actions, add the repository secret `AI_GATEWAY_API_KEY` and the variable `A11Y_JUDGE_MODEL` to include the AI checks in the accuracy run.
+In GitHub Actions, the accuracy workflow uses GitHub Models through `GITHUB_TOKEN`, so the AI checks need no setup. To use another provider there, add the repository variable `A11Y_AI_PROVIDER`, and a secret such as `GEMINI_API_KEY`. Free tiers limit requests per minute and per day, so a run spaces its requests out, and a request that fails leaves those scenarios without an AI answer.

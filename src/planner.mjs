@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { generateText, Output } from "ai";
+import { generateJson } from "./ai-models.mjs";
 import { z } from "zod";
 import { keys, planSchema } from "./checkpoints.mjs";
 
@@ -38,12 +38,11 @@ export async function draftPlan({ model, description, catalog }) {
     throw new Error("Supply a QA case between 1 and 12,000 characters.");
   }
 
-  const { output } = await generateText({
+  const output = await generateJson({
     model,
-    maxRetries: 1,
     maxOutputTokens: 5000,
-    abortSignal: AbortSignal.timeout(45_000),
-    output: Output.object({ schema: draftSchema }),
+    timeoutMs: 45_000,
+    schema: draftSchema,
     system: [
       "Translate a QA case to a declarative keyboard accessibility test.",
       "Use only exact keys from the supplied catalog for focusTarget and status.target.",
