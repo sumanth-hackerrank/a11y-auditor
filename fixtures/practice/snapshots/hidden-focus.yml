@@ -1,0 +1,11 @@
+- main:
+  - heading "Profile" [level=1]
+  - paragraph:
+    - link "Edit profile":
+      - /url: /edit
+  - paragraph:
+    - link "Hidden promotion":
+      - /url: /ghost
+  - paragraph:
+    - link "Sign out":
+      - /url: /logout

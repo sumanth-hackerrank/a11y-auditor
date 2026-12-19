@@ -1,0 +1,15 @@
+- banner:
+  - link "Skip to content":
+    - /url: "#content"
+  - navigation "Main":
+    - link "Home":
+      - /url: /
+    - link "Jobs":
+      - /url: /jobs
+    - link "About":
+      - /url: /about
+- heading "Welcome" [level=1]
+- paragraph: There is no element with the id the skip link points to, and no main landmark.
+- paragraph:
+  - link "Get started":
+    - /url: /start

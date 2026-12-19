@@ -1,0 +1,4 @@
+- main:
+  - heading "Filters" [level=1]
+  - paragraph:
+    - button "Run query": Search jobs

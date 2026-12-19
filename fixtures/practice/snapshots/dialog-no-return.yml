@@ -1,0 +1,4 @@
+- main:
+  - heading "Account" [level=1]
+  - paragraph:
+    - button "Change password"

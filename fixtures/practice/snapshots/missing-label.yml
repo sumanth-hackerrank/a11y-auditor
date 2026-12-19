@@ -1,0 +1,5 @@
+- main:
+  - heading "Search jobs" [level=1]
+  - paragraph:
+    - textbox
+    - button "Search"

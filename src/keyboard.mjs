@@ -145,6 +145,30 @@ async function changesOnFocus(page, index) {
   return !on || !off || !on.equals(off);
 }
 
+// Forced colors replace colours, backgrounds, and shadows with the user's own, and Chromium only
+// emulates the media query, not that painting. So compare the focus styles that survive it: outlines,
+// border widths and styles, underlines, size, weight, and generated content. The page's own
+// forced-colors CSS applies, because the media query is emulated.
+async function survivesForcedColors(page, index) {
+  return page.evaluate((at) => {
+    const element = window.__keyboard.stops[at];
+    const read = () => {
+      const style = getComputedStyle(element);
+      const outline = style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0 ? `${style.outlineStyle} ${style.outlineWidth} ${style.outlineOffset}` : "none";
+      const parts = ["Top", "Right", "Bottom", "Left"].map((side) => (style[`border${side}Style`] === "none" ? "0" : `${style[`border${side}Style`]} ${style[`border${side}Width`]}`));
+      const pseudo = ["::before", "::after"].map((name) => getComputedStyle(element, name).content).join(" ");
+      const { width, height } = element.getBoundingClientRect();
+      return [outline, ...parts, style.textDecorationLine, style.fontWeight, style.transform, `${Math.round(width)}x${Math.round(height)}`, pseudo].join("|");
+    };
+    element.blur();
+    const off = read();
+    element.focus();
+    const on = read();
+    element.blur();
+    return on !== off;
+  }, index);
+}
+
 export async function keyboardPass(page, { limit = 400 } = {}) {
   await page.evaluate(install);
   await page.evaluate(axe.source);
@@ -252,7 +276,7 @@ export async function keyboardPass(page, { limit = 400 } = {}) {
     await page.emulateMedia({ forcedColors: "active" });
     try {
       const lost = [];
-      for (const stop of shown) if (!await changesOnFocus(page, stop.index).catch(() => true)) lost.push(stop);
+      for (const stop of shown) if (!await survivesForcedColors(page, stop.index).catch(() => true)) lost.push(stop);
       if (lost.length) {
         await add("kb-no-indicator-forced-colors", lost.map(({ index }) => index), `In Windows high contrast mode, nothing changes on screen when ${lost.slice(0, 4).map(({ text }) => `"${text || "unnamed"}"`).join(", ")} receives focus.`);
       }
