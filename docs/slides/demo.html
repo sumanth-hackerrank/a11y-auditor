@@ -1,0 +1,121 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Screen reader auditor demo</title>
+<meta name="claude:search" content="A short slide deck that shows how an automated screen reader auditor works. It walks through the flow, accuracy against W3C tests, the checks, the report, run videos, self-testing, and AI second opinions. Steel grey slides with black text and red accents, navigated with Previous and Next buttons or arrow keys.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--panel:light-dark(#ffffff,#22272c);--ink:light-dark(#0c0d0e,#f2f4f5);--muted:light-dark(#4a535b,#a9b2ba);--line:light-dark(#b9c2c9,#3a4148);--red:#e8251a;--ok:light-dark(#0b7a3b,#5fd08b);--dim:light-dark(#eef1f3,#1b1f23)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow:hidden}
+h1,h2,h3{font-family:"Inter Tight",Inter,system-ui,sans-serif;font-weight:700;line-height:1.05;margin:0 0 .5em}
+h1{font-size:clamp(34px,5.2vw,58px)}h2{font-size:clamp(28px,3.8vw,44px)}h3{font-size:19px;margin-bottom:.35em}
+p{margin:0 0 .8em;max-width:68ch}ul{margin:0;padding-left:1.1em}li{margin:.25em 0}
+code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px}
+pre{background:var(--dim);border:1px solid var(--line);border-radius:8px;padding:12px 14px;overflow-x:auto;margin:0}
+code{overflow-wrap:anywhere}
+.deck{display:flex;height:calc(100% - 56px);overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scroll-behavior:smooth}
+.slide{flex:0 0 100%;height:100%;scroll-snap-align:start;overflow-y:auto;padding:clamp(20px,4vw,56px) max(5vw,16px)}
+.inner{max-width:1240px;margin:0 auto;min-height:100%;display:flex;flex-direction:column;justify-content:center;gap:18px}
+.lead{font-size:clamp(17px,1.6vw,21px);color:var(--muted);max-width:60ch}
+.grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr))}
+.two{display:grid;gap:24px;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);align-items:center}
+@media(max-width:760px){.two{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
+.big{font-family:"Inter Tight",Inter,sans-serif;font-weight:700;font-size:clamp(40px,6vw,76px);line-height:1}
+.red{color:var(--red)}.ok{color:var(--ok)}.muted{color:var(--muted)}.small{font-size:14px;color:var(--muted)}
+.bars{display:grid;gap:10px}
+.bar{display:grid;grid-template-columns:minmax(0,10em) minmax(0,1fr) 4.5em;gap:10px;align-items:center;font-size:15px}
+.track{height:22px;background:var(--dim);border:1px solid var(--line);border-radius:4px;position:relative;overflow:hidden}
+.fill{position:absolute;inset:0 auto 0 0;background:var(--ink)}
+.fill.before{background:var(--line)}
+.flow{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));counter-reset:s}
+.flow div{background:var(--panel);border:1px solid var(--line);border-top:4px solid var(--ink);border-radius:8px;padding:12px 14px;font-size:15px}
+.flow div b{display:block;font-family:"Inter Tight",sans-serif;font-size:17px;margin-bottom:4px}
+.flow div.alarm{border-top-color:var(--red)}
+table{border-collapse:collapse;width:100%;font-size:15px;background:var(--panel)}
+th,td{border:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
+th{background:var(--dim)}
+.scroll{overflow-x:auto}
+nav.bar-nav{height:56px;display:flex;align-items:center;gap:10px;padding:0 max(5vw,16px);background:var(--ink);color:var(--bg)}
+nav.bar-nav button{font:600 15px Inter,sans-serif;min-height:44px;min-width:44px;padding:0 16px;border-radius:8px;border:1px solid currentColor;background:transparent;color:inherit;cursor:pointer}
+nav.bar-nav button:focus-visible,.slide:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+#count{margin-left:auto;font-variant-numeric:tabular-nums}
+.tag{display:inline-block;font-size:13px;font-weight:600;border:1px solid var(--line);border-radius:99px;padding:2px 10px;background:var(--panel)}
+svg text{font-family:Inter,sans-serif}
+@media(prefers-reduced-motion:reduce){.deck{scroll-behavior:auto}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal}.stack td:empty{display:none}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head><body><main class="deck"><section class="slide"><div class="inner two"><div><span class="tag">VoiceOver on Mac · NVDA on Windows</span><h1>Screen reader audits that run themselves</h1><p class="lead">Every pull request is tested with a real screen reader on macOS and Windows, compared with what people heard in W3C tests, and written up as a report anyone can read.</p></div><div class="card"><svg viewBox="0 0 560 330" width="100%" role="img" aria-labelledby="fl-t"><title id="fl-t">A page goes through a keyboard journey; VoiceOver and NVDA speak; scripted checks decide pass or fail; a report and a video come out.</title>
+<g fill="none" stroke="currentColor" stroke-width="2">
+<rect x="10" y="20" width="150" height="70" rx="8" fill="var(--panel)"/><rect x="205" y="20" width="150" height="70" rx="8" fill="var(--panel)"/><rect x="400" y="20" width="150" height="70" rx="8" fill="var(--panel)"/>
+<rect x="10" y="230" width="150" height="70" rx="8" fill="var(--panel)"/><rect x="205" y="230" width="150" height="70" rx="8" fill="var(--panel)" stroke="var(--red)" stroke-width="3"/><rect x="400" y="230" width="150" height="70" rx="8" fill="var(--panel)"/>
+<path d="M160 55h40M355 55h40M475 90v135M400 265h-40M205 265h-40" marker-end="url(#a)"/></g>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<g fill="currentColor" font-size="15" text-anchor="middle"><text x="85" y="50" font-weight="700">Your page</text><text x="85" y="72" font-size="13">or a scripted journey</text>
+<text x="280" y="50" font-weight="700">Keyboard</text><text x="280" y="72" font-size="13">Tab, Enter, Escape</text>
+<text x="475" y="50" font-weight="700">Screen reader</text><text x="475" y="72" font-size="13">VoiceOver · NVDA</text>
+<text x="475" y="260" font-weight="700">Speech + page</text><text x="475" y="282" font-size="13">what was said and shown</text>
+<text x="280" y="260" font-weight="700" fill="var(--red)">Scripted verdict</text><text x="280" y="282" font-size="13">pass, fail, review</text>
+<text x="85" y="260" font-weight="700">Report + video</text><text x="85" y="282" font-size="13">fixes, map, captions</text></g>
+<text x="300" y="170" font-size="13" fill="var(--muted)" text-anchor="middle">AI gives a second opinion beside the verdict, never instead of it</text></svg></div></div></section><section class="slide"><div class="inner"><h2>Testing with a screen reader by hand is slow, and it gets skipped</h2><p class="lead">A tester tabs through each page with VoiceOver, then again with NVDA, listening for names, roles, states, and messages. This project does that on every change, and says plainly what still needs a person.</p>
+<div class="grid"><div class="card"><div class="big">55</div><p>WCAG 2.2 level A and AA criteria mapped</p></div><div class="card"><div class="big ok">9</div><p>fully automated, proven by planted bugs or W3C test cases</p></div><div class="card"><div class="big">25</div><p>partly automated: the checks find many failures, a person judges the rest</p></div><div class="card"><div class="big red">21</div><p>need a person: video, sensory instructions, consistency across pages</p></div></div></div></section><section class="slide"><div class="inner"><h2>How a run works</h2>
+<div class="flow"><div><b>1. Open the page</b>Playwright opens it in Chromium, accepts the cookie notice, and waits until it stops changing.</div><div><b>2. Press keys</b>A journey, or a Tab through every control, the way a keyboard user moves.</div><div><b>3. Listen</b>VoiceOver or NVDA speaks; Guidepup records every phrase until speech goes quiet.</div><div class="alarm"><b>4. Decide</b>Scripted checks compare speech and page with what was expected. Only these decide pass or fail.</div><div><b>5. Report</b>One HTML file with screenshots, a focus map, suggested fixes, and a video of the run.</div></div>
+<p class="small">The silent checks (axe-core, keyboard, speech rules) run without a screen reader on any computer, so they work on Linux too.</p></div></section><section class="slide"><div class="inner two"><div><h2>It hears what people hear</h2><p class="lead">Compared with W3C ARIA-AT, where people recorded what each screen reader said, the auditor now reaches the same verdict almost every time.</p><p class="small">Verdict agreement with ARIA-AT human results, December 2026. Before: the first measurement, on 174 scenarios.</p></div>
+<div class="card"><div class="bars"><div class="bar"><span>NVDA now</span><span class="track" aria-hidden="true"><span class="fill" style="width:100%"></span></span><b>100%</b></div><div class="bar"><span>NVDA before</span><span class="track" aria-hidden="true"><span class="fill before" style="width:98%"></span></span><b>98%</b></div><div class="bar"><span>VoiceOver, Safari now</span><span class="track" aria-hidden="true"><span class="fill" style="width:98.9%"></span></span><b>98.9%</b></div><div class="bar"><span>VoiceOver, Chrome now</span><span class="track" aria-hidden="true"><span class="fill" style="width:96.8%"></span></span><b>96.8%</b></div><div class="bar"><span>VoiceOver before</span><span class="track" aria-hidden="true"><span class="fill before" style="width:89%"></span></span><b>89%</b></div></div><p class="small" style="margin-top:10px">NVDA: 315 of 315 assertions. VoiceOver: 281 assertions each.</p></div></div></section><section class="slide"><div class="inner"><h2>What it checks</h2><div class="grid">
+<div class="card"><h3>Keyboard</h3><ul><li>Focus order and jumps</li><li>Traps and loops</li><li>Invisible or covered focus</li><li>Dialogs that take and return focus</li><li>200% zoom and 320 pixels</li></ul></div>
+<div class="card"><h3>What is announced</h3><ul><li>Names, roles, and states</li><li>Label in name, Voice Control names</li><li>Toasts and changes nobody hears</li><li>Toggles whose state never changes</li></ul></div>
+<div class="card"><h3>Forms and sign-in</h3><ul><li>Errors tied to their fields</li><li>Required fields exposed</li><li>Pasting a password allowed</li><li>Puzzles with another way past</li></ul></div>
+<div class="card"><h3>Page and content</h3><ul><li>Skip links, landmarks, headings</li><li>Languages and right-to-left text</li><li>Single-page app changes</li><li>Linked PDFs, with veraPDF</li></ul></div></div></div></section><section class="slide"><div class="inner two"><div><h2>One report you can share with anyone</h2><ul class="lead"><li>A score at the top, then each finding grouped by checkpoint</li><li>A suggested fix with a copy button, checked on the page where possible</li><li>A numbered focus order map of the whole page</li><li>The report passes its own accessibility check: no axe-core violations, light and dark</li></ul></div><div class="card"><svg viewBox="0 0 520 330" width="100%" role="img" aria-labelledby="rp-t"><title id="rp-t">Sketch of the report: a summary score at the top, a finding with a suggested fix and a copy button, and a video with captions.</title>
+<rect x="1" y="1" width="518" height="328" rx="10" fill="var(--panel)" stroke="var(--line)"/><rect x="1" y="1" width="518" height="34" rx="10" fill="var(--ink)"/><text x="18" y="23" fill="var(--bg)" font-size="14" font-weight="700">Accessibility audit</text>
+<text x="20" y="72" font-size="30" font-weight="700" fill="currentColor">5 of 7</text><text x="20" y="92" font-size="12" fill="var(--muted)">tested checkpoints passed</text>
+<rect x="150" y="52" width="58" height="20" rx="10" fill="var(--red)"/><text x="179" y="66" font-size="11" fill="#fff" text-anchor="middle">Failed</text><text x="216" y="66" font-size="12" fill="currentColor">2 findings · Serious</text>
+<rect x="20" y="110" width="230" height="120" rx="8" fill="var(--dim)" stroke="var(--line)"/><text x="32" y="132" font-size="13" font-weight="700" fill="currentColor">Suggested fix</text><rect x="32" y="142" width="206" height="44" rx="4" fill="var(--panel)" stroke="var(--line)"/><text x="40" y="168" font-size="11" fill="currentColor">&lt;label for="email"&gt;Email&lt;/label&gt;</text><rect x="32" y="196" width="92" height="24" rx="6" fill="none" stroke="currentColor"/><text x="78" y="212" font-size="11" text-anchor="middle" fill="currentColor">Copy the fix</text>
+<rect x="270" y="110" width="230" height="130" rx="8" fill="#0c0d0e"/><path d="M372 160l26 15-26 15z" fill="#fff"/><rect x="282" y="208" width="206" height="22" rx="3" fill="rgba(0,0,0,.7)"/><text x="385" y="223" font-size="11" fill="#fff" text-anchor="middle">Heard: Email, edit text, required</text>
+<text x="270" y="262" font-size="12" fill="currentColor">Watch at 0:12 · step 3</text><rect x="20" y="250" width="230" height="60" rx="8" fill="none" stroke="var(--line)"/><text x="32" y="272" font-size="12" fill="currentColor">Focus order map</text><path d="M40 296l40-14 40 10 40-16 40 12" stroke="var(--red)" stroke-width="2" fill="none"/></svg></div></div></section><section class="slide"><div class="inner two"><div><h2>Watch any run again</h2><p class="lead">A video of the page while it was tested, with what the screen reader said as captions and a chapter for each step. Every finding has a Watch button that plays it from that moment.</p></div>
+<div class="card"><pre>A11Y_VIDEO=all npm run audit
+A11Y_VIDEO=failures A11Y_VIDEO_SIZE=small npm run suite</pre><p class="small" style="margin-top:10px">Off, failures only, or all. Size, frame rate, and quality are settings too. Blurred when screenshots are pixelated; never recorded for signed-in pages.</p></div></div></section><section class="slide"><div class="inner"><h2>It tests itself, so nobody has to</h2><div class="grid">
+<div class="card"><div class="big ok">0</div><p>false alarms on the clean practice pages, on Linux, macOS, and Windows</p></div>
+<div class="card"><h3>Planted bugs</h3><p>A practice site with a bug on each page: a missing label, a trap, a silent toast, a broken skip link. CI fails if one is missed.</p></div>
+<div class="card"><h3>W3C test cases</h3><p>The official ACT rules examples: failing ones must be flagged, passing ones left alone.</p></div>
+<div class="card"><h3>Accuracy gate</h3><p>ARIA-AT agreement must stay at the best measured score for NVDA and VoiceOver.</p></div></div></div></section><section class="slide"><div class="inner two"><div><h2>AI helps, scripts decide</h2><p class="lead">Free models (Ollama in CI, or a CLI you already use) give a second opinion: is this name meaningful, does this screenshot match what was said, does this alt text fit the image.</p><p>Each AI check is measured against expert verdicts, and only one that agrees at least 95% of the time counts as automated.</p></div>
+<div class="card"><h3>AI judge of speech, VoiceOver in Chrome</h3><div class="bars"><div class="bar"><span>Better instructions</span><span class="track" aria-hidden="true"><span class="fill" style="width:94.3%"></span></span><b>94.3%</b></div><div class="bar"><span>First prompt</span><span class="track" aria-hidden="true"><span class="fill before" style="width:86%"></span></span><b>86%</b></div></div><p class="small" style="margin-top:10px">Agreement with people's verdicts on 279 like-for-like assertions.</p></div></div></section><section class="slide"><div class="inner"><h2>Fast enough for every pull request</h2><div class="grid">
+<div class="card"><h3>Stop when speech stops</h3><p>Each step waits until the reader has spoken and gone quiet, not for a fixed time.</p></div>
+<div class="card"><h3>Only what changed</h3><p>A pull request audits the journeys it can affect. A nightly run audits everything.</p></div>
+<div class="card"><h3>Two machines per reader</h3><p>VoiceOver and NVDA each split across two machines, one reader per machine. The count is a setting.</p></div></div>
+<p class="small">Audit suite per reader: 30 to 35 seconds on one machine before; 19 to 27 seconds per machine with two shards, in December 2026 CI runs.</p></div></section><section class="slide"><div class="inner"><h2>Try it</h2><pre>npm ci && npx playwright install chromium
+npm run audit -- --browser-only               # any computer, no screen reader
+npm run audit                                 # VoiceOver on a Mac, NVDA on Windows
+npm run discover -- --url https://your.site --interact
+npm run selftest                              # the auditor's own test</pre><p class="lead">The deep-dive deck has every decision, test, and setting.</p></div></section></main><nav class="bar-nav" aria-label="Slides"><button type="button" id="prev" aria-label="Previous slide">Previous</button><button type="button" id="next" aria-label="Next slide">Next</button><span id="count" aria-live="polite"></span></nav>
+<script>
+{
+  const deck = document.querySelector(".deck");
+  const slides = [...deck.querySelectorAll(".slide")];
+  const count = document.getElementById("count");
+  // Each slide scrolls on its own when it is taller than the screen, so it takes focus; so do code blocks and tables that scroll sideways.
+  slides.forEach((slide, index) => { slide.setAttribute("tabindex", "0"); slide.setAttribute("aria-label", `Slide ${index + 1} of ${slides.length}`); });
+  for (const box of document.querySelectorAll("pre, .scroll")) {
+    box.setAttribute("tabindex", "0");
+    box.setAttribute("role", "region");
+    box.setAttribute("aria-label", `${box.matches("pre") ? "Code" : "Table"}: ${box.closest(".slide")?.querySelector("h1, h2")?.textContent ?? ""}`);
+  }
+  const current = () => Math.round(deck.scrollLeft / Math.max(1, deck.clientWidth));
+  const go = (index) => { const target = slides[Math.max(0, Math.min(slides.length - 1, index))]; target.scrollIntoView({ inline: "start", block: "nearest" }); target.focus({ preventScroll: true }); };
+  const show = () => { count.textContent = `${current() + 1} / ${slides.length}`; };
+  document.getElementById("prev").addEventListener("click", () => go(current() - 1));
+  document.getElementById("next").addEventListener("click", () => go(current() + 1));
+  addEventListener("keydown", (event) => {
+    if (event.target.closest("input,textarea,select")) return;
+    if (["ArrowRight", "PageDown"].includes(event.key)) { event.preventDefault(); go(current() + 1); }
+    if (["ArrowLeft", "PageUp"].includes(event.key)) { event.preventDefault(); go(current() - 1); }
+    if (event.key === "Home") { event.preventDefault(); go(0); }
+    if (event.key === "End") { event.preventDefault(); go(slides.length - 1); }
+  });
+  const ro = new ResizeObserver(show); ro.observe(deck);
+  deck.addEventListener("scroll", show, { passive: true });
+  show();
+}
+</script>
+</body></html>

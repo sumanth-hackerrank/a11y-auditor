@@ -269,6 +269,13 @@ A11Y_AI_PROVIDER=ollama A11Y_AI_MODEL=qwen2.5:7b A11Y_VISION_MODEL=qwen2.5vl:3b 
 
 Every pull request gets a review from several AI models (`.github/workflows/ai-pr-review.yml`). Each model reads the changed code in parts and lists real problems with a line and a fix. Findings that two or more models raise near the same line come first; findings from one model are listed for a person to judge. They are posted as one review on the pull request. By default two open models run in Ollama on the runner (`qwen2.5-coder:7b` and `llama3.1:8b`), so no key is needed. To change them, set the repository variable `A11Y_REVIEW_MODELS`, for example `ollama:qwen2.5-coder:7b,gemini:gemini-2.5-flash,groq:llama-3.3-70b-versatile`, with the matching secrets. Locally, `A11Y_REVIEW_MODELS=cli:claude,ollama:qwen2.5-coder:7b node src/pr-review.mjs --base origin/main` prints the same review. The review never blocks a merge.
 
+## Slide decks
+
+- [A short demo](docs/slides/demo.html): what the auditor does, in eleven slides.
+- [The deep dive](docs/slides/deep-dive.html): every decision, test, measurement, gate, setting, and limitation.
+
+Open either file in a browser and move with the arrow keys or the Previous and Next buttons.
+
 ## All the guides
 
 1. [Install and configure the screen readers](docs/01-setup.md)
