@@ -8,6 +8,7 @@ import JSZip from "jszip";
 import { createAuditSession, runAudit } from "../src/audit.mjs";
 import { decodePng } from "../src/png.mjs";
 import { evidenceBundle } from "../src/bundle.mjs";
+import { defaultCoverage } from "../src/checkpoints.mjs";
 
 const folder = await mkdtemp(join(tmpdir(), "vision-cli-"));
 const tool = join(folder, "fake-vision");
@@ -67,7 +68,7 @@ try {
     assert.equal(mismatch.result, "needs-review");
     assert.ok(kinds(control.report).includes("ai-vision-label"), "the vision check reports it too");
     assert.ok(!kinds(healthy.report).includes("sequence-direction"), "the sample journey moves in reading order");
-    assert.deepEqual(healthy.report.checkpoints.map(({ result }) => result).slice(0, 3), ["pass", "blocked", "blocked"], "advisory findings change no verdict");
+    assert.deepEqual(defaultCoverage.map((id) => healthy.report.checkpoints.find((entry) => entry.id === id).result), ["pass", "blocked", "blocked"], "advisory findings change no verdict");
     // A second vision run on the same images is answered from the cache.
     const before = (await readFile(log, "utf8")).split("\n").filter(Boolean).length;
     const again = await runAudit({ "browser-only": true, report: "results/sequence-healthy-again.json", vision: true }, session);
