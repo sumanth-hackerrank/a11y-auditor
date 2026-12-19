@@ -17,7 +17,9 @@
     "auth": "node src/auth.mjs",
     "auto": "node src/auto.mjs",
     "discover": "node src/discover.mjs",
-    "reading-order": "node src/reading-order.mjs"
+    "reading-order": "node src/reading-order.mjs",
+    "aria-at": "node src/aria-at.mjs",
+    "ai-review": "node src/ai-review.mjs"
   },
   "dependencies": {
     "@guidepup/guidepup": "0.41.0",

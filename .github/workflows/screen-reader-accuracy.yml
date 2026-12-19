@@ -1,0 +1,78 @@
+name: Screen reader accuracy
+# Compares real VoiceOver and NVDA speech captured by this project with the output that people
+# recorded for the W3C ARIA-AT project, and reports how often the two agree.
+on:
+  workflow_dispatch:
+    inputs:
+      plans:
+        description: Comma-separated ARIA-AT plan folders, such as checkbox,switch. Empty runs all.
+        required: false
+      limit:
+        description: Most scenarios to run on each reader. Empty runs all.
+        required: false
+  pull_request:
+    paths:
+      - src/**
+      - package.json
+      - package-lock.json
+      - .github/workflows/screen-reader-accuracy.yml
+  schedule:
+    - cron: "17 3 * * 1"
+
+permissions:
+  contents: read
+
+env:
+  # The ARIA-AT tests that were current when this workflow was written. Update to measure newer tests.
+  ARIA_AT_REF: 7e13515e788f9873fef983185e51d3f7aeca7edd
+
+jobs:
+  accuracy:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            reader: voiceover
+          - os: windows-2025
+            reader: nvda
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: w3c/aria-at
+          ref: ${{ env.ARIA_AT_REF }}
+          path: aria-at-tests
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - run: npx playwright install chromium
+      - run: npx guidepup setup --ci
+      - if: runner.os == 'Windows'
+        run: npx guidepup install nvda
+      - name: Measure agreement with ARIA-AT human results
+        shell: bash
+        env:
+          # Optional AI checks. Without these, only the phrase checks run.
+          AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+          A11Y_JUDGE_MODEL: ${{ vars.A11Y_JUDGE_MODEL }}
+          PLANS: ${{ inputs.plans }}
+          LIMIT: ${{ inputs.limit }}
+        run: |
+          args=(--aria-at aria-at-tests --at "${{ matrix.reader }}" --output results/aria-at --save-reports results/aria-at/reports-${{ matrix.reader }}.json)
+          [ -n "$PLANS" ] && args+=(--plans "$PLANS")
+          [ -n "$LIMIT" ] && args+=(--limit "$LIMIT")
+          mkdir -p results/aria-at
+          npm run aria-at -- "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aria-at-accuracy-${{ matrix.reader }}
+          path: results/
+          if-no-files-found: ignore

@@ -14,8 +14,9 @@ export function contentItems(items) {
 
 // Moving to the top of the next column is normal. Moving back within a column or a row is not.
 export function findJumps(items) {
-  return contentItems(items).slice(1).flatMap((item, index) => {
-    const previous = contentItems(items)[index];
+  const content = contentItems(items);
+  return content.slice(1).flatMap((item, index) => {
+    const previous = content[index];
     const [a, b] = [previous.box, item.box];
     const sameRow = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) >= Math.min(a.bottom - a.top, b.bottom - b.top) / 2;
     const beside = item.rtl ? b.left >= a.right - 2 : b.right <= a.left + 2;

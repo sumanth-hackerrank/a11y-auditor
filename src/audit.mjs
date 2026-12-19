@@ -67,7 +67,7 @@ async function watchFocus(page) {
 }
 
 let probeIndex = 0;
-async function verifyCapture(browser, reader, timing) {
+export async function verifyCapture(browser, reader, timing) {
   const context = await browser.newContext({ locale: "en-US" });
   try {
     const page = await context.newPage();
@@ -136,7 +136,14 @@ async function runStep(page, reader, step, index, report, timing, journey) {
       return;
     }
     await reader.clearSpokenPhraseLog();
-    await reader.virtual(step.virtual.command);
+    try {
+      await reader.virtual(step.virtual.command);
+    } catch (error) {
+      record("virtual", "blocked", { reason: errorMessage(error) });
+      journey.focus = null;
+      journey.readerSuspect = true;
+      return;
+    }
     const speech = await measureSpeech(reader, (value) => containsPhrase(value, step.virtual.phrase), timing.speechMs);
     record("virtual", speech.matches ? "pass" : "inconclusive", { expected: step.virtual.phrase, announcements: speech.actual });
     journey.focus = null;
