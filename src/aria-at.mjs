@@ -47,6 +47,32 @@ export function parseCsv(text) {
 
 const readCsv = async (file) => parseCsv(await readFile(file, "utf8"));
 
+const statementKey = (text) => wordsOf((text ?? "").split("|")[0]).join(" ");
+
+// ARIA-AT lowers or removes an assertion for one command, written as "3:roleHeading" (may) or
+// "0:listBoundary" (excluded). Returns the priority of each assertion statement for one scenario:
+// 1 must, 2 should, 3 may, 0 excluded.
+export function effectivePriorities(assertions, testList = "", exceptions = "") {
+  const parse = (list) => new Map((list ?? "").split(/\s+/).filter(Boolean).map((item) => {
+    const [, priority, id] = item.match(/^(?:(\d):)?(.+)$/);
+    return [id, priority === undefined ? null : Number(priority)];
+  }));
+  const fromTest = parse(testList);
+  const fromCommand = parse(exceptions);
+  const result = {};
+  for (const { assertionId, priority, assertionStatement } of assertions) {
+    if (!fromTest.has(assertionId) && !fromCommand.has(assertionId)) continue;
+    result[statementKey(assertionStatement)] = fromCommand.get(assertionId) ?? fromTest.get(assertionId) ?? Number(priority);
+  }
+  return result;
+}
+
+// ARIA-AT scores only must and should assertions, so agreement counts only those.
+export const scored = (scenario, text) => {
+  const priority = scenario.priorities?.[statementKey(text)];
+  return priority === undefined ? true : priority === 1 || priority === 2;
+};
+
 // Reads the local ARIA-AT checkout: for each plan, the Tab and Shift+Tab scenarios and the page that runs their setup.
 export async function loadPlans(root, at) {
   const base = join(root, "tests");
@@ -64,10 +90,12 @@ export async function loadPlans(root, at) {
       let tests;
       let commands;
       let references;
+      let assertions = [];
       try {
         [tests, commands, references] = await Promise.all([
           readCsv(join(folder, "data", "tests.csv")), readCsv(join(folder, "data", commandFiles[at])), readCsv(join(folder, "data", "references.csv")),
         ]);
+        assertions = await readCsv(join(folder, "data", "assertions.csv")).catch(() => []);
       } catch (error) {
         if (error.code === "ENOENT") continue;
         throw error;
@@ -76,13 +104,14 @@ export async function loadPlans(root, at) {
       if (!page) continue;
       const scenarios = [];
       for (const test of tests) {
-        for (const { command } of commands.filter((item) => item.testId === test.testId)) {
+        for (const { command, assertionExceptions } of commands.filter((item) => item.testId === test.testId)) {
           const key = keysByCommand[command.trim().toLowerCase()];
           if (!key) continue;
+          const priorities = effectivePriorities(assertions, test.assertions, assertionExceptions);
           // A command can be listed once for each mode. Tab behaves the same in both.
           if (scenarios.some((item) => item.testId === test.testId && item.key === key)) continue;
           const pagePath = test.setupScript ? page.replace(/\.html$/, `.${test.setupScript}.html`) : page;
-          scenarios.push({ testId: test.testId, title: test.title, setupScript: test.setupScript || null, key, page: `${group}/${entry.name}/${pagePath}` });
+          scenarios.push({ testId: test.testId, title: test.title, setupScript: test.setupScript || null, key, page: `${group}/${entry.name}/${pagePath}`, priorities });
         }
       }
       if (scenarios.length) plans.push({ directory: `${group}/${entry.name}`, scenarios });
@@ -311,7 +340,9 @@ export function judgeAssertion(statement, spoken) {
 const ratio = (part, whole) => (whole ? part / whole : null);
 const percent = (value) => (value === null || value === undefined ? "n/a" : `${Math.round(value * 100)}%`);
 
-export function summarizeAccuracy(rows) {
+export function summarizeAccuracy(allRows) {
+  const unscored = allRows.reduce((sum, row) => sum + row.assertions.filter((item) => item.scored === false).length, 0);
+  const rows = allRows.map((row) => ({ ...row, assertions: row.assertions.filter((item) => item.scored !== false) }));
   const measured = rows.filter((row) => row.human);
   const captured = measured.filter((row) => row.captured.length);
   const verdicts = (key) => measured.flatMap((row) => row.assertions.filter((item) => typeof item[key] === "boolean").map((item) => item[key] === item.human));
@@ -339,6 +370,7 @@ export function summarizeAccuracy(rows) {
     aiJudged: verdicts("fromAi").length,
     aiAgreementOnCapture: agree("fromAi"),
     missedByCapture: missed.length,
+    notScored: unscored,
     disagreementsFromCapture: fromCaptureOnly,
     disagreementsOnOwnOutput: disagreements.length - fromCaptureOnly,
     falseAlarmsOnCapture: falseAlarms.length,
@@ -364,6 +396,7 @@ export function markdownReport({ at, summary, rows, meta }) {
     `| Not conveyed according to the person, found in the capture | ${summary.falseAlarmsOnCapture} |`,
     `| Disagreements caused by the capture (the check agrees on the person's own output) | ${summary.disagreementsFromCapture} |`,
     `| Disagreements already on the person's own output (their verdict or the phrase check) | ${summary.disagreementsOnOwnOutput} |`,
+    `| Assertions left out because ARIA-AT marks them optional or excluded for that key | ${summary.notScored} |`,
     `| Scenarios that failed to run | ${summary.errors} |`,
     "",
     "<details><summary>Lowest agreement</summary>",
@@ -523,7 +556,7 @@ async function main() {
         }
       }
       row.assertions = scenario.human.assertions.map(({ text, priority, passed }, item) => ({
-        text, priority, human: passed, fromHumanOutput: judgeAssertion(text, scenario.human.output),
+        text, priority, scored: scored(scenario, text), human: passed, fromHumanOutput: judgeAssertion(text, scenario.human.output),
         fromCapture: row.captured.length ? judgeAssertion(text, speech) : false, fromAi: aiVerdicts?.[item]?.conveyed ?? null,
       }));
       rows.push(row);
@@ -579,7 +612,7 @@ async function main() {
   console.log(markdown);
   console.log(`ACCURACY_SUMMARY ${JSON.stringify({ at, browser: browserName, ...summary })}`);
   for (const row of rows) {
-    for (const item of row.assertions.filter((entry) => typeof entry.fromCapture === "boolean" && entry.fromCapture !== entry.human)) {
+    for (const item of row.assertions.filter((entry) => entry.scored !== false && typeof entry.fromCapture === "boolean" && entry.fromCapture !== entry.human)) {
       console.log(`DISAGREE ${at} | ${row.directory} | ${row.title} | ${item.text} | person: ${item.human} | phrase check on their output: ${item.fromHumanOutput} | on capture: ${item.fromCapture} | person heard: ${withoutHints(row.human.output).replace(/\s+/g, " ")} | captured: ${row.captured.join(" / ").replace(/\s+/g, " ")}`);
     }
   }

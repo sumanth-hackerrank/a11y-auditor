@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { MockLanguageModelV3 } from "ai/test";
 import { controlAssertions, judgeSpeech, reviewReport } from "../src/ai-recipes.mjs";
 import {
-  chooseReports, fetchReports, humanResults, judgeAssertion, loadPlans, markdownReport, maximalPhrases, parseCsv, recall, scenarioKey, serveFolder, summarizeAccuracy,
+  chooseReports, effectivePriorities, fetchReports, humanResults, scored, judgeAssertion, loadPlans, markdownReport, maximalPhrases, parseCsv, recall, scenarioKey, serveFolder, summarizeAccuracy,
 } from "../src/aria-at.mjs";
 import { containsPhrase } from "../src/checkpoints.mjs";
 import { splitBatches } from "../src/screen-readers.mjs";
@@ -53,6 +53,24 @@ const report = (id, browser, outputs) => ({
       assertionResults: [{ passed: true, assertion: { text: "Role 'checkbox' is conveyed", priority: "MUST" } }, { passed: null, assertion: { text: "Ignored" } }],
     })),
   }],
+});
+
+test("an assertion that ARIA-AT makes optional or excludes for one key is not scored", () => {
+  const assertions = [
+    { assertionId: "roleHeading", priority: "1", assertionStatement: "Role 'heading' is conveyed" },
+    { assertionId: "nameAbout", priority: "1", assertionStatement: "Name 'About' is conveyed" },
+    { assertionId: "listBoundary", priority: "3", assertionStatement: "List boundary is conveyed" },
+    { assertionId: "unused", priority: "1", assertionStatement: "Unused" },
+  ];
+  const priorities = effectivePriorities(assertions, "roleHeading nameAbout 0:listBoundary", "3:roleHeading");
+  assert.deepEqual(priorities, { "role heading is conveyed": 3, "name about is conveyed": 1, "list boundary is conveyed": 0 });
+  const scenario = { priorities };
+  assert.deepEqual(["Role 'heading' is conveyed", "Name 'About' is conveyed", "List boundary is conveyed", "Something new"].map((text) => scored(scenario, text)), [false, true, false, true]);
+  const summary = summarizeAccuracy([{ human: { output: "About" }, captured: ["About"], recall: 1, assertions: [
+    { scored: true, human: true, fromHumanOutput: true, fromCapture: true }, { scored: false, human: true, fromHumanOutput: false, fromCapture: false },
+  ] }]);
+  assert.equal(summary.ruleAgreementOnCapture, 1);
+  assert.equal(summary.notScored, 1);
 });
 
 test("human results come from the Chrome report and only from Tab or Shift+Tab", () => {
