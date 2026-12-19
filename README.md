@@ -212,7 +212,7 @@ A11Y_VIDEO=failures A11Y_VIDEO_SIZE=small npm run suite   # only runs that did n
 So that nobody has to test these features by hand, CI fails when any of these slips:
 
 - **The practice site.** `npm run selftest` scans `fixtures/practice`, where each page has a planted bug (a missing label, a focus trap, a silent toast, a broken skip link, links called "Read more", an order that flips at 320 pixels, and more). Every bug must be caught, the clean pages must stay clean, and where a page names a fix the right suggested fix must come with the finding ("Right fix suggested for N of M"), on Linux, macOS, and Windows.
-- **ARIA-AT accuracy.** A full accuracy run must stay at or above `accuracy-thresholds.json`, the best measured scores for NVDA, VoiceOver in Chrome, and VoiceOver in Safari.
+- **ARIA-AT accuracy.** A full accuracy run must stay at or above `accuracy-thresholds.json`: the best measured scores for NVDA and VoiceOver in Chrome, and a lower floor for VoiceOver in Safari, whose agreement varied from 95.0% to 98.9% between runs on the same 281 assertions.
 - **The AI reviewers.** Five seeded diffs with known bugs (`test/review-calibration`) must be caught by the judges at the rate in `A11Y_REVIEW_MIN_CATCH`.
 - **Unit tests and fixture runs** on every push, with real VoiceOver and NVDA on the sample journey.
 
