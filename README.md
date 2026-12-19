@@ -110,6 +110,7 @@ In GitHub Actions, set these under **Settings > Secrets and variables > Actions*
 | `A11Y_VISION_PROVIDER`, `A11Y_VISION_MODEL` | variable | `ollama`, `qwen2.5vl:3b` | the vision job |
 | `A11Y_REVIEW_MODELS` | variable | `ollama:qwen2.5-coder:7b,ollama:llama3.1:8b` | the multi-model pull request review |
 | `A11Y_REVIEW_MIN_CATCH` | variable | `0.6` | share of seeded bugs the AI reviewers must catch in the calibration job |
+| `A11Y_REVIEW_MAX_CHUNKS` | variable | `12` | parts of a diff the AI reviewers read, the ones with the most new code first |
 | `MAC_SR_SHARDS` | variable or run input | `2` | macOS machines that share the VoiceOver audits, one reader per machine |
 | `WINDOWS_SR_SHARDS` | variable or run input | `2` | Windows machines that share the NVDA audits, one reader per machine |
 | `SILENT_SHARDS` | variable or run input | `auto` (one per case, at most 4) | machines for browser-only audits |

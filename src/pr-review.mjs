@@ -26,7 +26,7 @@ const findingSchema = z.strictObject({
 });
 
 // Splits a unified diff into chunks of added and context lines, each shown with its new-file line number.
-export function diffChunks(diff, { maxLines = 220, include = /^(src|test|\.github)\//, } = {}) {
+export function diffChunks(diff, { maxLines = 160, include = /^(src|test|\.github)\//, } = {}) {
   const chunks = [];
   const commentable = new Map();
   let file = null;
@@ -168,13 +168,15 @@ async function calibrate(folder, minimum) {
 
 async function main() {
   const { values } = parseArgs({ options: {
-    base: { type: "string", default: "origin/main" }, post: { type: "boolean" }, "max-chunks": { type: "string", default: "30" },
+    base: { type: "string", default: "origin/main" }, post: { type: "boolean" }, "max-chunks": { type: "string", default: process.env.A11Y_REVIEW_MAX_CHUNKS ?? "12" },
     calibrate: { type: "string" }, "min-catch": { type: "string", default: process.env.A11Y_REVIEW_MIN_CATCH ?? "0.6" },
   } });
   if (values.calibrate) return calibrate(values.calibrate, Number(values["min-catch"]));
   const { stdout: diff } = await exec("git", ["diff", "--unified=3", `${values.base}...HEAD`], { maxBuffer: 64 * 1024 * 1024 });
   const { chunks, commentable } = diffChunks(diff);
-  const limited = chunks.slice(0, Number(values["max-chunks"]));
+  // Open models on a CI machine read slowly, so the parts with the most new code go first.
+  const added = (chunk) => chunk.lines.filter((line) => line.slice(5, 7) === " +").length;
+  const limited = [...chunks].sort((a, b) => added(b) - added(a)).slice(0, Number(values["max-chunks"]));
   const { judges, skipped, byModel } = await runJudges(judgeSpecs(), limited);
   const merged = mergeFindings(byModel);
   const markdown = `${reviewMarkdown(merged, judges, skipped)}${chunks.length > limited.length ? `\n\nOnly the first ${limited.length} of ${chunks.length} parts of the diff were reviewed.` : ""}`;
