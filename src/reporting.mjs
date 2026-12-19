@@ -76,7 +76,8 @@ function fixBlock(fix, about = "") {
   // Restricted evidence hides the code, so there is nothing to show or copy.
   if (!fix?.after || fix.after === "Restricted evidence") return "";
   const id = `fix-${++fixCount}`;
-  const forWhat = about ? ` for ${about}` : `, ${id}`;
+  // Two findings can share a rule and an element, so the fix number keeps every region name unique.
+  const forWhat = about ? ` for ${about}, fix ${fixCount}` : `, fix ${fixCount}`;
   const checked = fix.verified === true ? `<span class="badge pass">Checked: the rule passes with this change</span>` : fix.verified === false ? `<span class="badge needs-review">Checked: the rule still fails, adjust it</span>` : "";
   // A div, not a section: a labeled section is a landmark, and every fix would be one called "Suggested fix".
   return `<div class="fix"><h5 id="${id}-title">Suggested fix ${checked}</h5><p>${escape(fix.explanation)}</p>
