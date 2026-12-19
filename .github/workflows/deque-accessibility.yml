@@ -2,7 +2,20 @@ name: Deque accessibility audit
 on:
   push:
   pull_request:
+  # The nightly full sweep: every case on every reader, whatever changed.
+  schedule:
+    - cron: "41 1 * * *"
   workflow_dispatch:
+    inputs:
+      mac_sr_shards:
+        description: macOS machines for VoiceOver audits (one reader per machine)
+        required: false
+      windows_sr_shards:
+        description: Windows machines for NVDA audits (one reader per machine)
+        required: false
+      silent_shards:
+        description: Machines for browser-only audits, or auto
+        required: false
 
 permissions:
   contents: read
@@ -56,15 +69,45 @@ jobs:
           path: results/selftest
           if-no-files-found: ignore
 
+  # Decides which cases this run audits and on how many machines. Pull requests audit only the cases
+  # their changes can affect; pushes to main, the nightly run, and manual runs audit everything.
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      native: ${{ steps.plan.outputs.native }}
+      cases: ${{ steps.plan.outputs.cases }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - id: plan
+        env:
+          MAC_SR_SHARDS: ${{ inputs.mac_sr_shards || vars.MAC_SR_SHARDS || '2' }}
+          WINDOWS_SR_SHARDS: ${{ inputs.windows_sr_shards || vars.WINDOWS_SR_SHARDS || '2' }}
+          SILENT_SHARDS: ${{ inputs.silent_shards || vars.SILENT_SHARDS || 'auto' }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch -q origin "$BASE_REF"
+            node src/changed-cases.mjs --base "origin/$BASE_REF" >> "$GITHUB_OUTPUT"
+            count=$(node src/changed-cases.mjs --base "origin/$BASE_REF" | sed -n 's/^count=//p')
+          else
+            echo "cases=all" >> "$GITHUB_OUTPUT"
+            count=$(node -e 'console.log(require("./cases/suite.json").cases.length)')
+            echo "count=$count" >> "$GITHUB_OUTPUT"
+          fi
+          node src/shard.mjs matrix --cases "$(( count > 0 ? count : 1 ))" | grep '^native=' >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
+
   native:
+    needs: plan
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: macos-15
-            reader: voiceover
-          - os: windows-2025
-            reader: nvda
+      matrix: ${{ fromJSON(needs.plan.outputs.native) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -79,12 +122,58 @@ jobs:
       - run: npx guidepup setup --ci
       - if: runner.os == 'Windows'
         run: npx guidepup install nvda
-      - run: npm run verify:native
-      # The full sample suite with real speech, both roles, on each reader.
-      - run: npm run suite -- --output results/native-suite
+      # The fixture checks run once per reader, on the first machine.
+      - if: startsWith(matrix.shard, '1/')
+        run: npm run verify:native
+      # Focus order baselines from the last run on this branch, or on main.
+      - uses: actions/cache/restore@v4
+        with:
+          path: baselines
+          key: baselines-${{ matrix.reader }}-${{ matrix.shard == '1/1' && 'all' || strategy.job-index }}-${{ github.head_ref || github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            baselines-${{ matrix.reader }}-${{ matrix.shard == '1/1' && 'all' || strategy.job-index }}-${{ github.head_ref || github.ref_name }}-
+            baselines-${{ matrix.reader }}-${{ matrix.shard == '1/1' && 'all' || strategy.job-index }}-main-
+      # This machine's share of the suite, with real speech. One screen reader per machine.
+      - if: needs.plan.outputs.cases != 'none'
+        run: npm run suite -- --output results/native-suite --shard ${{ matrix.shard }} --cases ${{ needs.plan.outputs.cases }} --baselines baselines/${{ matrix.reader }}
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: baselines
+          key: baselines-${{ matrix.reader }}-${{ matrix.shard == '1/1' && 'all' || strategy.job-index }}-${{ github.head_ref || github.ref_name }}-${{ github.run_id }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: deque-${{ matrix.reader }}-reports
+          name: deque-${{ matrix.reader }}-reports-${{ strategy.job-index }}
+          path: results/
+          if-no-files-found: ignore
+
+  # One report per reader from all of its machines.
+  merge:
+    needs: [plan, native]
+    if: always() && needs.plan.outputs.cases != 'none'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: deque-*-reports-*
+          path: shards
+      - name: Merge each reader's shards
+        run: |
+          for reader in voiceover nvda; do
+            files=$(ls shards/deque-$reader-reports-*/native-suite/suite.json 2>/dev/null || true)
+            [ -n "$files" ] && node src/merge-reports.mjs --name "Audit with $reader" --output "results/merged-$reader" $files
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: deque-merged-reports
           path: results/
           if-no-files-found: ignore

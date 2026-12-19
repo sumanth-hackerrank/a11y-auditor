@@ -7,6 +7,7 @@ import { readJson, writeJson } from "./files.mjs";
 import { writeHtmlReport } from "./reporting.mjs";
 import { writeViolations } from "./violations.mjs";
 import { createAuditSession, runAudit } from "./audit.mjs";
+import { inShard } from "./shard.mjs";
 
 const text = z.string().trim().min(1);
 const suiteSchema = z.strictObject({
@@ -37,16 +38,28 @@ try {
       "speech-ms": { type: "string" },
       "status-ms": { type: "string" },
       "ready-ms": { type: "string" },
+      "quiet-ms": { type: "string" },
       "private-evidence": { type: "boolean" },
       "keep-cookies": { type: "boolean" },
       "deny-permissions": { type: "boolean" },
+      shard: { type: "string" },
+      baselines: { type: "string" },
+      "update-baseline": { type: "boolean" },
+      cases: { type: "string" },
     },
   });
   const configPath = resolve(values.config);
   const relativeToConfig = (path) => resolve(dirname(configPath), path);
   const suite = suiteSchema.parse(await readJson(configPath));
-  const selected = suite.cases.filter(({ role }) => !values.role || role === values.role);
-  if (selected.length === 0) throw new Error(`No cases matched role "${values.role}".`);
+  const wanted = values.cases && values.cases !== "all" ? new Set(values.cases.split(",").map((id) => id.trim()).filter(Boolean)) : null;
+  const selected = inShard(suite.cases.filter(({ role, id }) => (!values.role || role === values.role) && (!wanted || wanted.has(id))), values.shard);
+  if (selected.length === 0) {
+    if (values.shard || wanted) {
+      console.log("No cases for this shard or selection.");
+      process.exit(0);
+    }
+    throw new Error(`No cases matched role "${values.role}".`);
+  }
 
   const entries = [];
   const statuses = [];
@@ -63,6 +76,7 @@ try {
           "storage-state": entry.storageState && relativeToConfig(entry.storageState),
           "share-url": entry.shareUrl, "artifact-base-url": entry.artifactBaseUrl,
           "mac-driver": values["mac-driver"], "browser-only": values["browser-only"],
+          baseline: values.baselines && join(values.baselines, `${entry.id}.json`), "update-baseline": values["update-baseline"],
         }, session);
         statuses.push(audit.code);
         run = audit.report;

@@ -15,11 +15,12 @@ import { focusMapRecorder } from "./focus-map.mjs";
 import { sequenceChecks, sequenceFindings, stepContext } from "./sequence.mjs";
 import { resolveAi } from "./ai-models.mjs";
 import { runVision } from "./vision.mjs";
+import { checkBaseline, driftChecks } from "./baseline.mjs";
 import { activeFocus, ariaEvidence, checkSemantics, hasTargetFocus, locate, stableFocus } from "./focus.mjs";
 
 const fixture = new URL("../fixtures/candidates.html", import.meta.url);
 const defaultCase = new URL("../cases/candidates.json", import.meta.url);
-const defaultTiming = { focusMs: 2200, settleMs: 280, speechMs: 6000, statusMs: 9000, readyMs: 15000 };
+const defaultTiming = { focusMs: 2200, settleMs: 280, speechMs: 6000, statusMs: 9000, readyMs: 15000, quietMs: 1500 };
 const drivers = { chromium, firefox, webkit };
 const guardedKeys = new Set(["Enter", "Space", "Escape", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"]);
 const codes = { pass: 0, "browser-only": 0, fail: 1, incomplete: 2, "runner-error": 2 };
@@ -27,25 +28,36 @@ const codes = { pass: 0, "browser-only": 0, fail: 1, incomplete: 2, "runner-erro
 function readTiming(values) {
   const timing = { ...defaultTiming };
   for (const [option, name] of Object.entries({
-    "focus-ms": "focusMs", "settle-ms": "settleMs", "speech-ms": "speechMs", "status-ms": "statusMs", "ready-ms": "readyMs",
+    "focus-ms": "focusMs", "settle-ms": "settleMs", "speech-ms": "speechMs", "status-ms": "statusMs", "ready-ms": "readyMs", "quiet-ms": "quietMs",
   })) {
     if (values[option] === undefined) continue;
     const ms = Number(values[option]);
-    if (!Number.isInteger(ms) || ms < 25 || ms > 120000) throw new Error(`--${option} must be 25–120000 ms.`);
+    if (!Number.isInteger(ms) || (ms < 25 && !(option === "quiet-ms" && ms === 0)) || ms > 120000) throw new Error(`--${option} must be 25–120000 ms${option === "quiet-ms" ? ", or 0 to wait the full time" : ""}.`);
     timing[name] = ms;
   }
   if (timing.settleMs >= timing.focusMs) throw new Error("--settle-ms must be less than --focus-ms.");
   return timing;
 }
 
-async function observe(read, matches, timeout = defaultTiming.speechMs) {
-  const deadline = Date.now() + timeout;
+// Polls until the match, the timeout, or, with quietMs, until speech has started and then stayed quiet
+// that long: the reader has finished, so waiting out the rest of the timeout would only cost time.
+export async function observe(read, matches, timeout = defaultTiming.speechMs, { quietMs = 0, now = Date.now, wait = delay } = {}) {
+  const deadline = now() + timeout;
   let actual = await read();
-  while (!matches(actual) && Date.now() < deadline) {
-    await delay(125);
+  let last = JSON.stringify(actual);
+  let changed = now();
+  while (!matches(actual) && now() < deadline) {
+    await wait(125);
     actual = await read();
+    const current = JSON.stringify(actual);
+    if (current !== last) {
+      last = current;
+      changed = now();
+    } else if (quietMs && actual?.length && now() - changed >= quietMs) {
+      break;
+    }
   }
-  return { actual, matches: matches(actual) };
+  return { actual, matches: matches(actual), settledEarly: !matches(actual) && now() < deadline };
 }
 
 async function watchFocus(page) {
@@ -127,8 +139,8 @@ function appendCheck(report, step, index, type, result, evidence = {}) {
   report.checks.push({ id: checkpoints[type].id, step: index + 1, key: stepName(step), result, selector, ...evidence });
 }
 
-async function measureSpeech(reader, matcher, ms) {
-  return observe(() => reader.spokenPhraseLog(), matcher, ms);
+async function measureSpeech(reader, matcher, ms, quietMs = defaultTiming.quietMs) {
+  return observe(() => reader.spokenPhraseLog(), matcher, ms, { quietMs });
 }
 
 async function runStep(page, reader, step, index, report, timing, journey) {
@@ -148,7 +160,7 @@ async function runStep(page, reader, step, index, report, timing, journey) {
       journey.readerSuspect = true;
       return;
     }
-    const speech = await measureSpeech(reader, (value) => containsPhrase(value, step.virtual.phrase), timing.speechMs);
+    const speech = await measureSpeech(reader, (value) => containsPhrase(value, step.virtual.phrase), timing.speechMs, timing.quietMs);
     record("virtual", speech.matches ? "pass" : "inconclusive", { expected: step.virtual.phrase, announcements: speech.actual });
     journey.focus = null;
     return;
@@ -177,7 +189,7 @@ async function runStep(page, reader, step, index, report, timing, journey) {
 
     const speechPromise = reader && (step.control || step.status)
       ? measureSpeech(reader, step.control ? (phrases) => matchesControlSpeech(phrases, step.control) : statusMatches,
-          step.status ? timing.statusMs : timing.speechMs).then((speech) => ({ speech }), (error) => ({ error }))
+          step.status ? timing.statusMs : timing.speechMs, step.status ? Math.max(timing.quietMs, 2000 * Math.sign(timing.quietMs)) : timing.quietMs).then((speech) => ({ speech }), (error) => ({ error }))
       : null;
 
     const expectedFocusReached = !step.focus || await stableFocus(page, step.focus, timing);
@@ -516,6 +528,16 @@ export async function runAudit(values, sharedSession) {
   }
   report.checkpoints = summarize(report.checks);
   report.result = auditResult(report, report.required, browserOnly);
+  if (values.baseline) {
+    try {
+      const baseline = await checkBaseline(report, resolve(values.baseline), { update: values["update-baseline"] });
+      report.checks.push(...driftChecks(baseline.findings));
+      report.baseline = { file: values.baseline, created: baseline.created, compared: baseline.compared, drifted: baseline.findings.length };
+      console.log(baseline.compared ? `Baseline: ${baseline.findings.length} step${baseline.findings.length === 1 ? "" : "s"} drifted.` : baseline.created ? `Baseline saved to ${values.baseline}.` : "No baseline saved: the run recorded no focused steps.");
+    } catch (error) {
+      report.errors.push(`Baseline: ${errorMessage(error)}`);
+    }
+  }
   if (report.draft && report.result === "pass") report.result = "incomplete";
   report.coverage = `Required checkpoint scope: ${report.required.join(", ")}. This result covers the authored journey.`;
 
@@ -536,8 +558,8 @@ export async function runAudit(values, sharedSession) {
 if (import.meta.main) {
   try {
     const { values } = parseArgs({ options: Object.fromEntries([
-      ...["case", "url", "role", "ready", "storage-state", "mac-driver", "fault", "report", "html", "xlsx", "share-url", "artifact-base-url", "browser", "focus-ms", "settle-ms", "speech-ms", "status-ms", "ready-ms", "vision-batch"].map((key) => [key, { type: "string" }]),
-      ...["browser-only", "private-evidence", "allow-draft", "keep-cookies", "deny-permissions", "vision", "no-focus-map"].map((key) => [key, { type: "boolean" }]),
+      ...["case", "url", "role", "ready", "storage-state", "mac-driver", "fault", "report", "html", "xlsx", "share-url", "artifact-base-url", "browser", "focus-ms", "settle-ms", "speech-ms", "status-ms", "ready-ms", "quiet-ms", "vision-batch", "baseline"].map((key) => [key, { type: "string" }]),
+      ...["browser-only", "private-evidence", "allow-draft", "keep-cookies", "deny-permissions", "vision", "no-focus-map", "update-baseline"].map((key) => [key, { type: "boolean" }]),
     ]) });
     process.exitCode = (await runAudit(values)).code;
   } catch (error) {
