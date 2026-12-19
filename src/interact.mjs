@@ -7,7 +7,7 @@ const unsafeName = "\\b(?:delete|remove|discard|clear|reset|end|leave|quit|exit|
 const triggerLimit = 30;
 
 // Serialized into the page, so helpers stay inside. Returns the elements of one kind in DOM order.
-function candidates({ kind, unsafe }) {
+function candidates({ kind, unsafe, wide }) {
   const visible = (element) => element.checkVisibility({ visibilityProperty: true, opacityProperty: true })
     && element.getBoundingClientRect().width > 0 && element.getBoundingClientRect().height > 0;
   const all = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -26,7 +26,7 @@ function candidates({ kind, unsafe }) {
   const avoid = new RegExp(unsafe, "i");
   const handled = (element) => window.__speechRecorder?.clickable(element) || typeof element.onclick === "function"
     || Object.keys(element).some((key) => /^__react(?:Props|EventHandlers)\$/.test(key) && element[key]?.onClick);
-  return all("button,[role=button],a[href]").filter((element) => {
+  return all(`button,[role=button],a[href]${wide ? ",[role=tab],summary" : ""}`).filter((element) => {
     if (!visible(element) || element.disabled || element.getAttribute("aria-disabled") === "true") return false;
     if (element.form && ["submit", "reset", "image"].includes(element.type)) return false;
     const inPage = /^(?:#|javascript:.*)?$/i.test(element.getAttribute("href")?.trim() ?? "");
@@ -36,13 +36,14 @@ function candidates({ kind, unsafe }) {
   });
 }
 
-const pick = async (page, kind, index) => {
+// Tabs and sections are pressed only when what they reveal is scanned.
+const pick = async (page, kind, index, wide = false) => {
   const handle = await page.evaluateHandle(([source, options, at]) =>
-    new Function(`return (${source})`)()(options)[at] ?? null, [candidates.toString(), { kind, unsafe: unsafeName }, index]);
+    new Function(`return (${source})`)()(options)[at] ?? null, [candidates.toString(), { kind, unsafe: unsafeName, wide }, index]);
   return handle.asElement();
 };
-const count = (page, kind) => page.evaluate(([source, options]) =>
-  new Function(`return (${source})`)()(options).length, [candidates.toString(), { kind, unsafe: unsafeName }]);
+const count = (page, kind, wide = false) => page.evaluate(([source, options]) =>
+  new Function(`return (${source})`)()(options).length, [candidates.toString(), { kind, unsafe: unsafeName, wide }]);
 
 function remember() {
   window.__visibleBefore = new WeakSet([...document.querySelectorAll("body *")].filter((element) =>
@@ -84,6 +85,16 @@ async function findOverlay() {
   const inside = () => found.panel.contains(document.activeElement);
   while (found.modal && !inside() && performance.now() < limit) await new Promise((resolve) => setTimeout(resolve, 50));
   return { ...found, focused: inside() };
+}
+
+// Keeps the outermost elements that became visible, and returns a name for them.
+function markOpened(element) {
+  const visible = (item) => item.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+  const fresh = element ? [element] : [...document.querySelectorAll("body *")].filter((item) => visible(item) && !window.__visibleBefore.has(item));
+  const all = new Set(fresh);
+  window.__opened = fresh.filter((item) => !all.has(item.parentElement) && !item.closest("svg")
+    && (item.innerText?.trim() || item.querySelector("img,button,a,input,select,textarea")));
+  return window.__opened.map((item) => `${item.localName}#${item.id}.${item.className}:${(item.innerText ?? "").trim().slice(0, 40)}`).join("|");
 }
 
 // Reads what an empty submission showed, and whether anyone would hear it.
@@ -249,9 +260,10 @@ const describe = (element) => element.evaluate((node) => {
 });
 
 // Runs in its own context. Once armed, nothing the page tries to send or open leaves the browser.
-export async function probeInteractions(browser, { url, ready, submitForms, record, keepCookies = false, denyPermissions = false }) {
-  const context = await browser.newContext({ locale: "en-US", serviceWorkers: "block", acceptDownloads: false });
-  const stats = { menus: 0, controls: 0, forms: 0, blocked: 0, untried: 0, failed: 0 };
+export async function probeInteractions(browser, { url, ready, submitForms, record, scanOpened = null, storageState, keepCookies = false, denyPermissions = false }) {
+  const context = await browser.newContext({ locale: "en-US", storageState, serviceWorkers: "block", acceptDownloads: false });
+  const stats = { menus: 0, controls: 0, forms: 0, blocked: 0, untried: 0, failed: 0, opened: 0 };
+  let openers = [];
   let armed = false;
   let firstVisit = true;
   try {
@@ -287,6 +299,26 @@ export async function probeInteractions(browser, { url, ready, submitForms, reco
     const report = async (rule, element, summary, options = {}) =>
       record(page, { rule, summary, count: 1, frame: page.mainFrame(), ...await describe(element), ...options });
 
+    const wide = Boolean(scanOpened);
+    const scanned = new Map();
+    // Content can load after it opens, so wait for it and then look again.
+    const examine = async (name, element = null) => {
+      if (!scanOpened) return false;
+      let revealed = await page.evaluate(markOpened, element);
+      if (!revealed) return false;
+      await waitForQuietDom(page, { quiet: 250, limit: 2000 });
+      revealed = await page.evaluate(markOpened, element) || revealed;
+      // The same content needs one scan, but every button that shows it is worth knowing.
+      if (scanned.has(revealed)) {
+        const names = scanned.get(revealed);
+        if (!names.includes(name)) names.push(name);
+        return true;
+      }
+      scanned.set(revealed, [name]);
+      stats.opened++;
+      await scanOpened(page, name);
+      return true;
+    };
     await open();
     const menus = await count(page, "menus");
     const silent = [];
@@ -313,6 +345,10 @@ export async function probeInteractions(browser, { url, ready, submitForms, reco
         shown = await opened();
       }
       if (shown && !await trigger.evaluate((element) => element.hasAttribute("aria-expanded"))) silent.push(await describe(trigger));
+      if (shown) {
+        const name = await trigger.evaluate((element) => (element.getAttribute("aria-label") || element.innerText || "a menu").replace(/\s+/g, " ").trim().slice(0, 60));
+        await examine(name, await trigger.evaluateHandle((element) => element.parentElement.querySelector("ul,ol,[role=menu]")));
+      }
     }
     if (silent.length) {
       const trigger = page.locator(silent[0].targets[0]).first();
@@ -345,17 +381,17 @@ export async function probeInteractions(browser, { url, ready, submitForms, reco
         await open();
       }
     }
-    const total = await count(page, "triggers");
+    const total = await count(page, "triggers", wide);
     stats.untried = Math.max(0, total - triggerLimit);
     const reported = new Set();
     const dialogs = new Set();
     const names = new Map();
     for (let index = 0; index < Math.min(total, triggerLimit); index++) {
-      const trigger = await pick(page, "triggers", index);
+      const trigger = await pick(page, "triggers", index, wide);
       if (!trigger) continue;
       const before = page.url();
       await page.evaluate(remember);
-      names.set(index, `"${await trigger.evaluate((element) => (element.getAttribute("aria-label") || element.innerText || element.title || "unnamed").trim().slice(0, 60))}"`);
+      names.set(index, `"${await trigger.evaluate((element) => (element.getAttribute("aria-label") || element.innerText || element.title || "unnamed").replace(/\s+/g, " ").trim().slice(0, 60))}"`);
       try {
         await trigger.click({ timeout: 1500 });
         stats.controls++;
@@ -365,6 +401,8 @@ export async function probeInteractions(browser, { url, ready, submitForms, reco
       }
       const overlay = await page.evaluateHandle(findOverlay);
       const state = await overlay.evaluate((found) => found && { modal: found.modal, certain: found.certain, hasRole: found.hasRole, focused: found.focused });
+      // Scan before the dialog checks, because those close it again.
+      const revealed = page.url() === before && await examine(names.get(index).slice(1, -1));
       if (state) {
         const panel = (await overlay.getProperty("panel")).asElement();
         const { targets: [selector], computed } = await describe(trigger);
@@ -391,7 +429,7 @@ export async function probeInteractions(browser, { url, ready, submitForms, reco
       let confirmed = false;
       if (lost) {
         await open();
-        const again = await pick(page, "triggers", index);
+        const again = await pick(page, "triggers", index, wide);
         if (again) {
           await again.focus();
           await page.keyboard.press("Enter");
@@ -408,7 +446,7 @@ export async function probeInteractions(browser, { url, ready, submitForms, reco
         const body = await page.$("body");
         await report("kb-focus-lost", body, `${names.get(index) ?? "A control"} disappears when activated, and focus is lost.`);
       }
-      if (state || lost || page.url() !== before) await open();
+      if (state || lost || revealed || page.url() !== before) await open();
     }
 
     if (submitForms) {
@@ -440,8 +478,9 @@ export async function probeInteractions(browser, { url, ready, submitForms, reco
         }
       }
     }
+    openers = [...scanned.values()].filter((names) => names.length > 1);
   } finally {
     await context.close();
   }
-  return stats;
+  return { ...stats, openers };
 }

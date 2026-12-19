@@ -46,7 +46,9 @@ function display(value) {
 }
 
 function issueSummary(check) {
-  if (check.summary) return check.summary;
+  if (check.summary) {
+    return [check.summary, check.state && `Shown after pressing: ${(check.states ?? [check.state]).join(", ")}.`, check.pages && `Found on: ${check.pages.join(", ")}.`].filter(Boolean).join("\n");
+  }
   if (check.id === checkpoints.focus.id) {
     return `Step ${check.step}, ${check.key}. Expected focus on ${check.expected}. Actual focus was ${display(check.actual)}.`;
   }

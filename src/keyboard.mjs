@@ -65,7 +65,7 @@ function install() {
       const scrolls = element.scrollHeight > element.clientHeight + 1 || element.scrollWidth > element.clientWidth + 1;
       stops.push(element);
       return {
-        index: stops.length - 1, text: textOf(element), look: look(element), hidden, offscreen: !hidden && !inside(), covered: Boolean(cover), pinned,
+        index: stops.length - 1, text: textOf(element), kind: element.getAttribute("role") || (element.localName === "a" ? "link" : element.type || element.localName), look: look(element), hidden, offscreen: !hidden && !inside(), covered: Boolean(cover), pinned,
         frame: inner(element),
         static: !element.matches(selector) && !role && !element.title && !scrolls && !inner(element) && !window.__speechRecorder?.clickable(element) && !reactClick(element)
           && !element.querySelector("[title]") && !element.closest("[contenteditable]"),
@@ -241,7 +241,7 @@ export async function keyboardPass(page, { limit = 400 } = {}) {
       }
     }
   }
-  return { findings, stops: stops.map(({ index, text, box }) => ({ index, text, box })), end };
+  return { findings, stops: stops.map(({ index, text, kind, box }) => ({ index, text, kind, box })), end };
 }
 
 // Reads the code for keyboard problems that need no key press.

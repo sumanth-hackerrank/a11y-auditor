@@ -27,6 +27,8 @@ Open `results/suite/index.html`. For an example failure with a screenshot and an
 7. [Discover additional violations on a site](docs/07-discovery.md)
 8. [Understand evidence and scope](docs/08-audit-evidence.md)
 
+To test a whole site without writing test files, use the [automatic mode](docs/10-automatic-mode.md).
+
 The [testing guides](docs/guides/README.md) explain what to test, how to test it, and how to fix it. They include the [architecture](docs/guides/architecture.md).
 
 The project tests explicit expectations for the three checkpoints and the states the plan reaches. A full accessibility audit also requires coverage of other states and checkpoints and human judgment where applicable.

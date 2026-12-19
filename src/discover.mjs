@@ -16,12 +16,24 @@ import { checkpointForAxeRule, speechLedger, speechRule, speechRules } from "./s
 import { scanSpeech, startStatusRecording, waitForQuietDom, watchStatusMessages } from "./speech-scan.mjs";
 import { writeViolations } from "./violations.mjs";
 
+// Runs whose findings are compared across pages need a position that does not depend on the rest of the page.
+const placed = new WeakSet();
+async function placeOf(locator) {
+  if (!locator || !await locator.count().catch(() => 0)) return null;
+  return locator.evaluate((element) => {
+    const path = [];
+    // Inside a dialog or menu, the position starts at what was opened, because its place on the page varies.
+    for (let item = element; item?.parentElement && !window.__opened?.includes(item); item = item.parentElement) path.unshift(`${item.localName}:${[...item.parentElement.children].indexOf(item)}`);
+    return path.join(">");
+  }, undefined, { timeout: 1000 }).catch(() => null);
+}
+
 async function recordFinding(page, run, output, { key, result, locator, ...check }) {
   const number = run.navigation.length + 1;
   const evidence = { number, key, startedAt: new Date().toISOString(), result, durationMs: 0 };
-  await captureStep(page, evidence, { locator, run, report: output, viewport: result === "fail" });
+  await captureStep(page, evidence, { locator, run, report: output, viewport: result === "fail" && !placed.has(run) });
   run.navigation.push(evidence);
-  run.checks.push({ step: number, key, result, ...check });
+  run.checks.push({ step: number, key, result, ...check, ...(placed.has(run) ? { place: await placeOf(locator) } : {}) });
 }
 
 export async function recordSpeech(page, run, output, finding) {
@@ -29,13 +41,45 @@ export async function recordSpeech(page, run, output, finding) {
   const { fix, verify, result: usual, checkpoint: usualCheckpoint } = speechRules[rule];
   const { result = usual, checkpoint = usualCheckpoint } = finding;
   await recordFinding(page, run, output, {
-    id: rule, key: `${rule.startsWith("kb-") ? "Keyboard" : "Screen reader"} ${rule}`, result, foundBy: finding.foundBy ?? "Screen reader scan", selector: JSON.stringify(targets),
+    id: rule, state: finding.state, key: `${rule.startsWith("kb-") ? "Keyboard" : "Screen reader"} ${rule}`, result, foundBy: finding.foundBy ?? "Screen reader scan", selector: JSON.stringify(targets),
     locator: typeof targets[0] === "string" ? frame.locator(targets[0]).first() : null,
     frame: frame === page.mainFrame() ? undefined : frame.url().split(/[?#]/)[0],
     checkpoint, count, summary, sourceCode: html, computed, fix, verify,
     issueType: { fail: "Violation", advisory: "Best Practice", "needs-review": "Needs Review" }[result],
     rule: speechRule(rule, checkpoint),
   });
+}
+
+async function recordAxe(page, run, output, violations, state) {
+  for (const finding of violations) {
+    const { id, description, help, helpUrl, impact, tags } = finding;
+    const bestPractice = tags.includes("best-practice");
+    for (const node of finding.nodes) {
+      const severity = node.impact ?? impact;
+      await recordFinding(page, run, output, {
+        id, state, key: `Scan ${id}`, result: bestPractice ? "advisory" : "fail", foundBy: "axe-core", selector: JSON.stringify(node.target),
+        locator: node.target.every((part) => typeof part === "string")
+          ? node.target.slice(0, -1).reduce((scope, frame) => scope.frameLocator(frame), page).locator(node.target.at(-1)).first() : null,
+        checkpoint: checkpointForAxeRule(id),
+        issueType: bestPractice ? "Best Practice" : "Violation",
+        summary: node.failureSummary ?? help, sourceCode: node.html?.slice(0, 1500),
+        rule: { id, description, help, url: helpUrl, tags, severity: severity ? severity[0].toUpperCase() + severity.slice(1) : null },
+      });
+    }
+  }
+}
+
+// Scans only what a menu, dialog, tab, or section just revealed. The page around it has its own scan.
+async function scanOpened(page, run, output, state) {
+  const speech = await scanSpeech(page);
+  await page.evaluate(axe.source);
+  const violations = await page.evaluate(() => window.axe.run({ include: window.__opened.filter((element) => element.isConnected) }, { resultTypes: ["violations"] }).then((result) => result.violations));
+  const inside = await page.evaluate((targets) => targets.map((target) => {
+    const element = typeof target === "string" && document.querySelector(target);
+    return Boolean(element) && window.__opened.some((root) => root.contains(element));
+  }), speech.findings.map(({ targets, frame }) => (frame === page.mainFrame() ? targets[0] : null)));
+  await recordAxe(page, run, output, violations, state);
+  for (const finding of speech.findings.filter((_finding, index) => inside[index])) await recordSpeech(page, run, output, { ...finding, state });
 }
 
 async function scanPage(page, run, output) {
@@ -57,22 +101,7 @@ async function scanPage(page, run, output) {
     id, help, helpUrl, count: nodes.length,
     targets: nodes.map(({ target, any, all, none }) => ({ target, reasons: [...any, ...all, ...none].map(({ message }) => message) })),
   })));
-  for (const finding of results.violations) {
-    const { id, description, help, helpUrl, impact, tags } = finding;
-    const bestPractice = tags.includes("best-practice");
-    for (const node of finding.nodes) {
-      const severity = node.impact ?? impact;
-      await recordFinding(page, run, output, {
-        id, key: `Scan ${id}`, result: bestPractice ? "advisory" : "fail", foundBy: "axe-core", selector: JSON.stringify(node.target),
-        locator: node.target.every((part) => typeof part === "string")
-          ? node.target.slice(0, -1).reduce((scope, frame) => scope.frameLocator(frame), page).locator(node.target.at(-1)).first() : null,
-        checkpoint: checkpointForAxeRule(id),
-        issueType: bestPractice ? "Best Practice" : "Violation",
-        summary: node.failureSummary ?? help, sourceCode: node.html?.slice(0, 1500),
-        rule: { id, description, help, url: helpUrl, tags, severity: severity ? severity[0].toUpperCase() + severity.slice(1) : null },
-      });
-    }
-  }
+  await recordAxe(page, run, output, results.violations);
   for (const finding of speech.findings) await recordSpeech(page, run, output, finding);
   run.checkpoints = results.violations.map(({ id, help, nodes, tags }) =>
     ({ id, title: help, checks: nodes.length, result: tags.includes("best-practice") ? "advisory" : "fail" }));
@@ -144,6 +173,86 @@ const discoveryPlan = z.array(z.strictObject({
   actions: z.array(z.strictObject({ role: z.enum(["button", "link", "menuitem", "tab"]), name: z.string().min(1), ready: z.string().min(1).optional() })).max(10),
 })).min(1).max(25);
 
+// A click in a signed-in session can change real data, so the person must name the site as a test site.
+export function requireTestSite(session, testSite, address) {
+  if (!session || (testSite && address && testSite === new URL(address).host)) return;
+  throw new Error("With a signed-in session, pressing controls can change real data. Use a test account on a test site, and name that site with --test-site, for example --test-site staging.example.com.");
+}
+
+// Scans one page in one state. The caller saves the result.
+export async function scanState(browser, state, { url, target, source, browserName, restricted, role, session, live = true, ready, tabLimit = 120,
+  keepCookies = false, denyPermissions = false, interact = false, submitForms = false, openStates = false }) {
+  const run = runRecord(state.name, target, browser, browserName, restricted, role);
+  if (openStates) placed.add(run);
+  const context = await browser.newContext({ locale: "en-US", storageState: session });
+  const permissions = live && !denyPermissions ? await grantPermissions(context, url.href) : [];
+  const page = await context.newPage();
+  try {
+    await watchStatusMessages(page);
+    const response = await page.goto(url.href, { waitUntil: "domcontentloaded", timeout: 20000 });
+    if (response && response.status() >= 400) {
+      throw new Error(`The target returned HTTP ${response.status()}. The application state was unavailable to automation.`);
+    }
+    // The notice can cover the page, so it goes before the readiness check.
+    const accepts = live && !keepCookies;
+    let notice = accepts ? await passCookieNotice(page) : null;
+    if (ready) await page.locator(ready).first().waitFor({ state: "visible", timeout: 15000 });
+    if (state.actions.length) await startStatusRecording(page);
+    for (const action of state.actions) {
+      if (!await trace(page, run, source, tabLimit, action)) throw new Error(`Could not reach "${action.name}" with Tab.`);
+      if (action.ready) await page.locator(action.ready).first().waitFor({ state: "visible", timeout: 10000 });
+    }
+    if (state.ready) await page.locator(state.ready).first().waitFor({ state: "visible", timeout: 10000 });
+    // Late styles and scripts change what is exposed. A page that never finishes loading is scanned as it is.
+    await page.waitForLoadState("load", { timeout: 15000 }).catch(() => {});
+    if (!await waitForQuietDom(page)) {
+      run.review.push({ id: "page-still-changing", help: "The page was still changing when it was scanned. Content that appeared later is untested.", count: 1 });
+    }
+    if (accepts && !notice) notice = await acceptCookies(page, { limit: 0 });
+    if (notice) run.review.push(bannerNote(notice));
+    const untested = await scanPage(page, run, source);
+    await trace(page, run, source, tabLimit);
+    if (!state.actions.length) {
+      for (const finding of await keyboardMarkup(page)) await recordSpeech(page, run, source, finding);
+      const pass = await keyboardPass(page, { limit: Math.max(tabLimit, 400) });
+      for (const finding of pass.findings) await recordSpeech(page, run, source, finding);
+      run.tabStops = pass.stops.map(({ text, kind }) => `${text || "unnamed"}, ${kind}`);
+      run.tabEnd = pass.end;
+      run.coverage += ` The keyboard check stopped at ${pass.stops.length} controls.`;
+      if (!["end-of-page", "cycle"].includes(pass.end)) {
+        run.review.push({ id: "keyboard-check", count: 1, help: pass.end === "page-changed" ? `Moving focus past "${pass.moved}" loaded another page, so the rest was not checked.` : "Tab did not reach the end of the page, so missed controls are not reported." });
+      }
+      if (pass.end === "page-changed") {
+        await page.goto(url.href, { waitUntil: "load", timeout: 20000 });
+      }
+      await startAtTop(page);
+    }
+    if (interact && !state.actions.length) {
+      const tried = await probeInteractions(browser, {
+        url: url.href, ready, submitForms, storageState: session,
+        keepCookies, denyPermissions,
+        scanOpened: openStates ? (probe, name) => scanOpened(probe, run, source, name) : null,
+        record: (probe, finding) => recordSpeech(probe, run, source, finding),
+      });
+      for (const names of tried.openers) for (const check of run.checks) if (check.state === names[0]) check.states = names;
+      run.coverage += ` The interaction check opened ${tried.menus} menus, activated ${tried.controls} controls, and submitted ${tried.forms} empty forms.${openStates ? ` It scanned ${tried.opened} opened parts of the page.` : ""} It blocked ${tried.blocked} outgoing requests.`;
+      if (tried.untried || tried.failed) run.review.push({ id: "interaction-check", help: "Some controls could not be activated or exceeded the limit. They are untested.", count: tried.untried + tried.failed });
+    }
+    if (permissions.length) run.coverage += ` The page was allowed to use ${permissions.join(", ")}${browserName === "chromium" ? ", with a simulated camera and microphone" : ""}.`;
+    run.checkpoints.push(...speechLedger(run.checks, untested));
+    run.coverage += ` Keyboard traversal ended at ${run.traceEnd}.`;
+    run.result = run.checks.some(({ result }) => result === "fail") ? "fail" : run.errors.length ? "blocked" : "scan-complete";
+  } catch (error) {
+    run.result = "blocked";
+    run.errors.push(error.message.replaceAll(url.href, target));
+    run.coverage = "No results are claimed for the unavailable portion of this state. Authentication, model responses, and scripted application states outside this scan remain untested.";
+  } finally {
+    await context.close();
+    run.finishedAt = new Date().toISOString();
+  }
+  return run;
+}
+
 async function main() {
   const { values } = parseArgs({ options: {
     url: { type: "string" }, button: { type: "string" }, ready: { type: "string" }, "landing-ready": { type: "string" }, report: { type: "string" },
@@ -152,7 +261,7 @@ async function main() {
     "private-evidence": { type: "boolean" }, "masked-evidence": { type: "boolean" },
     "keep-cookies": { type: "boolean" }, "deny-permissions": { type: "boolean" },
     interact: { type: "boolean" }, "submit-empty-forms": { type: "boolean" },
-    "storage-state": { type: "string" }, role: { type: "string" },
+    "storage-state": { type: "string" }, role: { type: "string" }, "test-site": { type: "string" },
   } });
   if (!values.url && !values["fixture-fault"]) throw new Error("Pass --url or --fixture-fault.");
   const session = values["storage-state"];
@@ -160,7 +269,7 @@ async function main() {
     throw new Error("--storage-state needs --url, --role, and a --landing-ready selector that exists only when signed in.");
   }
   if (values["submit-empty-forms"] && !values.interact) throw new Error("--submit-empty-forms needs --interact.");
-  if (session && values.interact) throw new Error("--interact is not available with a signed-in session, where a click can change real data.");
+  if (values.interact) requireTestSite(session, values["test-site"], values.url);
   // Signed-in pages can show personal data, so readable evidence is an explicit choice.
   const restricted = Boolean(values["private-evidence"] || (session && !values["masked-evidence"]));
   const role = values.role ?? "signed out";
@@ -181,72 +290,13 @@ async function main() {
   try {
     for (const state of states) {
       const source = `${prefix}-${entries.length + 1}.json`;
-      const run = runRecord(state.name, target, browser, values.browser, restricted, role);
-      const context = await browser.newContext({ locale: "en-US", storageState: session });
-      const permissions = values.url && !values["deny-permissions"] ? await grantPermissions(context, url.href) : [];
-      const page = await context.newPage();
-      try {
-        await watchStatusMessages(page);
-        const response = await page.goto(url.href, { waitUntil: "domcontentloaded", timeout: 20000 });
-        if (response && response.status() >= 400) {
-          throw new Error(`The target returned HTTP ${response.status()}. The application state was unavailable to automation.`);
-        }
-        // The notice can cover the page, so it goes before the readiness check.
-        const accepts = values.url && !values["keep-cookies"];
-        let notice = accepts ? await passCookieNotice(page) : null;
-        if (values["landing-ready"]) await page.locator(values["landing-ready"]).first().waitFor({ state: "visible", timeout: 15000 });
-        if (state.actions.length) await startStatusRecording(page);
-        for (const action of state.actions) {
-          if (!await trace(page, run, source, tabLimit, action)) throw new Error(`Could not reach "${action.name}" with Tab.`);
-          if (action.ready) await page.locator(action.ready).first().waitFor({ state: "visible", timeout: 10000 });
-        }
-        if (state.ready) await page.locator(state.ready).first().waitFor({ state: "visible", timeout: 10000 });
-        // Late styles and scripts change what is exposed. A page that never finishes loading is scanned as it is.
-        await page.waitForLoadState("load", { timeout: 15000 }).catch(() => {});
-        if (!await waitForQuietDom(page)) {
-          run.review.push({ id: "page-still-changing", help: "The page was still changing when it was scanned. Content that appeared later is untested.", count: 1 });
-        }
-        if (accepts && !notice) notice = await acceptCookies(page, { limit: 0 });
-        if (notice) run.review.push(bannerNote(notice));
-        const untested = await scanPage(page, run, source);
-        await trace(page, run, source, tabLimit);
-        if (!state.actions.length) {
-          for (const finding of await keyboardMarkup(page)) await recordSpeech(page, run, source, finding);
-          const pass = await keyboardPass(page, { limit: Math.max(tabLimit, 400) });
-          for (const finding of pass.findings) await recordSpeech(page, run, source, finding);
-          run.coverage += ` The keyboard check stopped at ${pass.stops.length} controls.`;
-          if (!["end-of-page", "cycle"].includes(pass.end)) {
-            run.review.push({ id: "keyboard-check", count: 1, help: pass.end === "page-changed" ? `Moving focus past "${pass.moved}" loaded another page, so the rest was not checked.` : "Tab did not reach the end of the page, so missed controls are not reported." });
-          }
-          if (pass.end === "page-changed") {
-            await page.goto(url.href, { waitUntil: "load", timeout: 20000 });
-          }
-          await startAtTop(page);
-        }
-        if (values.interact && !state.actions.length) {
-          const tried = await probeInteractions(browser, {
-            url: url.href, ready: values["landing-ready"], submitForms: values["submit-empty-forms"],
-            keepCookies: values["keep-cookies"], denyPermissions: values["deny-permissions"],
-            record: (probe, finding) => recordSpeech(probe, run, source, finding),
-          });
-          run.coverage += ` The interaction check opened ${tried.menus} menus, activated ${tried.controls} controls, and submitted ${tried.forms} empty forms. It blocked ${tried.blocked} outgoing requests.`;
-          if (tried.untried || tried.failed) run.review.push({ id: "interaction-check", help: "Some controls could not be activated or exceeded the limit. They are untested.", count: tried.untried + tried.failed });
-        }
-        if (permissions.length) run.coverage += ` The page was allowed to use ${permissions.join(", ")}${values.browser === "chromium" ? ", with a simulated camera and microphone" : ""}.`;
-        run.checkpoints.push(...speechLedger(run.checks, untested));
-        run.coverage += ` Keyboard traversal ended at ${run.traceEnd}.`;
-        run.result = run.checks.some(({ result }) => result === "fail") ? "fail" : run.errors.length ? "blocked" : "scan-complete";
-      } catch (error) {
-        run.result = "blocked";
-        run.errors.push(error.message.replaceAll(url.href, target));
-        run.coverage = "No results are claimed for the unavailable portion of this state. Authentication, model responses, and scripted application states outside this scan remain untested.";
-      } finally {
-        await context.close();
-        run.finishedAt = new Date().toISOString();
-        const saved = redactEvidence(run, run.evidenceMode === "restricted");
-        entries.push({ run: saved, source });
-        await writeJson(source, saved);
-      }
+      const run = await scanState(browser, state, {
+        url, target, source, browserName: values.browser, restricted, role, session, live: Boolean(values.url), ready: values["landing-ready"], tabLimit,
+        keepCookies: values["keep-cookies"], denyPermissions: values["deny-permissions"], interact: values.interact, submitForms: values["submit-empty-forms"],
+      });
+      const saved = redactEvidence(run, restricted);
+      entries.push({ run: saved, source });
+      await writeJson(source, saved);
     }
   } finally {
     await browser.close();

@@ -2,7 +2,7 @@ const privateText = /[\w.!#$%&'*+/=?^_\x60{|}~-]+@[\w.-]+\.[A-Za-z]{2,}|(?:\bBea
 const privateFields = new Set([
   "announcements", "accessibleSnapshot", "focusedSnapshot", "messageText", "sourceCode", "expected", "actual",
   "selector", "focusChanges", "before", "after", "summary", "target", "shareUrl", "targets",
-  "computed", "frame", "heard", "reason", "errors", "error", "screenshotError", "coverage",
+  "computed", "frame", "heard", "state", "states", "tabStops", "reason", "errors", "error", "screenshotError", "coverage",
 ]);
 
 export function redactEvidence(value, restricted = false) {

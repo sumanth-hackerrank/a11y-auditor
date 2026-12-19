@@ -71,9 +71,11 @@ async function renderInstance(check, step, source, shared) {
   return `<li class="instance ${escape(check.result)}" data-result="${escape(check.result)}">
     ${await elementFigure(step, source)}
     <div class="facts">
-      <p class="summary">${badge(check.result)}${lead ? ` ${escape(lead)}` : ""}</p>
+      <p class="summary">${badge(check.result)}${check.change === "new" ? '<span class="badge new">New</span>' : ""}${lead ? ` ${escape(lead)}` : ""}</p>
       ${details.length ? list(details, "ul") : ""}
       ${targets.length ? `<p class="where"><span>${axe && targets.length > 1 ? "Element inside frames" : targets.length > 1 ? "Elements" : "Element"}</span> ${targets.map((target) => `<code>${escape(target)}</code>`).join(" ")}</p>` : ""}
+      ${check.state ? `<p class="where"><span>Shown after pressing</span> ${(check.states ?? [check.state]).map((name) => `<code>${escape(name)}</code>`).join(" ")}</p>` : ""}
+      ${check.pages ? `<p class="where"><span>Found on ${check.pages.length} pages</span> ${check.pages.map((name) => `<code>${escape(name)}</code>`).join(" ")}</p>` : ""}
       ${check.frame ? `<p class="where"><span>Embedded frame</span> <code>${escape(check.frame)}</code></p>` : ""}
       ${check.computed?.role ? `<p class="where"><span>Exposed as</span> <code>${escape(check.computed.name || "no name")}, ${escape(check.computed.role)}</code> (computed by the browser, not captured speech)</p>` : ""}
       ${check.sourceCode || step?.screenshot ? `<details><summary>Source${step?.screenshot ? " and whole page" : ""}, step ${escape(check.step)}</summary>${check.sourceCode ? `<pre tabindex="0" role="region" aria-label="Source at step ${escape(check.step)}">${escape(check.sourceCode)}</pre>` : ""}${await viewport(step, source)}</details>` : ""}
@@ -237,7 +239,7 @@ button:hover,.actions a:hover{border-color:var(--accent)}
 summary{cursor:pointer;font-size:.9rem;color:var(--accent);width:fit-content;max-width:100%;padding:.15rem 0}.more>summary{margin:.6rem 1.2rem;font-weight:600}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);border-radius:6px;padding:.7rem;margin:.4rem 0;max-height:24rem;overflow:auto}
 .check{padding:.7rem 0;border-bottom:1px solid var(--line)}dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.2rem .9rem;font-size:.9rem;margin:.4rem 0}dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}
 .stops{display:grid;grid-template-columns:repeat(auto-fill,minmax(13rem,1fr));gap:.8rem}.stop{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:.8rem;font-size:.9rem;overflow-wrap:anywhere}.stop .element{height:7rem;align-items:center;margin-bottom:.5rem}.stop .element img{max-height:7rem}
-.heard{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:1rem 1.2rem 1rem 3.4rem;font-size:.94rem}.heard li{padding:.15rem 0;overflow-wrap:anywhere}.alert{background:var(--fail-bg);color:var(--fail-ink);border-radius:8px;padding:.8rem 1rem;margin-top:.8rem}.alert h3{font-size:1rem}.alert ul{padding-left:1.2rem}
+.heard{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:1rem 1.2rem 1rem 3.4rem;font-size:.94rem}.heard li{padding:.15rem 0;overflow-wrap:anywhere}.badge.new{background:var(--info-bg);color:var(--info-ink)}.alert{background:var(--fail-bg);color:var(--fail-ink);border-radius:8px;padding:.8rem 1rem;margin-top:.8rem}.alert h3{font-size:1rem}.alert ul{padding-left:1.2rem}
 table{width:100%;border-collapse:collapse;text-align:left;font-size:.92rem;background:var(--panel)}caption{text-align:left;font-weight:650;padding:.5rem 0}th,td{border-bottom:1px solid var(--line);padding:.45rem .6rem;vertical-align:top}tbody th{font-weight:500}
 @media(max-width:62rem){.layout{grid-template-columns:minmax(0,1fr)}.side{position:static;max-height:none}.filters{display:flex;flex-wrap:wrap}.filters button{gap:.6rem}}
 @media(max-width:40rem){.instance,.step{grid-template-columns:minmax(0,1fr)}dl{grid-template-columns:1fr}dd{margin-bottom:.4rem}}
@@ -298,7 +300,21 @@ document.querySelector('#export-print').addEventListener('click', () => {
 });
 `;
 
-export async function writeHtmlReport(output, entries, title = "Accessibility audit", { workbook } = {}) {
+function renderOverview({ pages, untested, notes, compared }, runs) {
+  const anchor = (name) => runs[pages.findIndex((page) => page.name === name)]?.prefix;
+  const section = (title, items, intro = "") => (items.length ? `<h3>${title}</h3>${intro}${list(items, "ul")}` : "");
+  const behavior = pages.flatMap(({ name, behavior: changes = [] }) => changes.map((change) => `${name}: ${change}`));
+  return `<section class="run" aria-labelledby="overview-title"><header class="run-head"><h2 id="overview-title">Overview</h2>
+    <p class="meta">${pages.length} pages tested. ${untested.length} pages found but not tested.</p></header>
+    <table><caption>Pages tested</caption><thead><tr><th scope="col">Page</th><th scope="col">Result</th><th scope="col">Failed</th><th scope="col">To review</th>${compared ? '<th scope="col">New</th><th scope="col">No longer found</th>' : ""}</tr></thead>
+    <tbody>${pages.map((page) => `<tr><th scope="row"><a href="#${anchor(page.name)}">${escape(page.name)}</a>${page.title ? ` <span class="quiet">${escape(page.title)}</span>` : ""}</th><td>${badge(page.result)}</td><td>${page.failed}</td><td>${page.review}</td>${compared ? `<td>${page.added ?? "—"}</td><td>${page.gone ?? "—"}</td>` : ""}</tr>`).join("")}</tbody></table>
+    ${section("Changes since you approved the behavior", behavior, "<p>Check each one. If it is intended, approve the new behavior.</p>")}
+    ${section("Notes", notes)}
+    ${untested.length ? `<details><summary>Pages not tested (${untested.length})</summary>${list(untested.map(({ url, reason }) => `${url}: ${reason}`), "ul")}</details>` : ""}
+  </section>`;
+}
+
+export async function writeHtmlReport(output, entries, title = "Accessibility audit", { workbook, overview } = {}) {
   const runs = await Promise.all(entries.map(renderRun));
   const evidence = entries.map(({ run }) => run);
   const excel = workbook ? (await readFile(workbook)).toString("base64") : null;
@@ -322,7 +338,7 @@ ${bundle ? `<a download="violations-with-screenshots.zip" href="data:application
 <div class="filters" role="group" aria-labelledby="filter-title">${filter("all", "All results", results.length)}${kinds.map((kind) => filter(kind, resultName(kind), results.filter((result) => result === kind).length)).join("")}</div>
 <label class="search">Search results<input id="search" type="search" autocomplete="off"></label><p id="shown" role="status"></p>
 ${contents}</nav>
-<main id="findings" tabindex="-1">${runs.map(({ body }) => body).join("\n")}</main></div>
+<main id="findings" tabindex="-1">${overview ? renderOverview(overview, runs) : ""}${runs.map(({ body }) => body).join("\n")}</main></div>
 <script id="evidence-json" type="application/json">${JSON.stringify(evidence, null, 2).replaceAll("<", "\\u003c")}</script>
 <script>${client}</script></body></html>\n`);
 }

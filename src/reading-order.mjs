@@ -243,35 +243,21 @@ export async function readingFindings(page, items, end) {
   return { findings, jumps };
 }
 
-async function main() {
-  const { values } = parseArgs({ options: {
-    url: { type: "string" }, report: { type: "string", default: "results/reading-order.json" }, items: { type: "string", default: "200" },
-    "landing-ready": { type: "string" }, "storage-state": { type: "string" }, role: { type: "string" },
-    "private-evidence": { type: "boolean" }, "masked-evidence": { type: "boolean" }, "keep-cookies": { type: "boolean" }, "deny-permissions": { type: "boolean" },
-  } });
-  if (!values.url) throw new Error("Pass --url.");
-  if (process.platform !== "darwin") throw new Error("The read-through needs VoiceOver on macOS.");
-  const limit = Number(values.items);
-  if (!Number.isInteger(limit) || limit < 1 || limit > 2000) throw new Error("--items must be 1–2000.");
-  const session = values["storage-state"];
-  if (session && (!values["landing-ready"] || !values.role)) throw new Error("--storage-state needs --role and a --landing-ready selector that exists only when signed in.");
-  const url = supportedUrl(values.url);
-  const target = url.origin + url.pathname;
-  const source = resolve(values.report);
+// Lets VoiceOver read one page. The caller saves the result.
+export async function readThrough({ url, target, source, limit = 200, session, restricted = false, ready, role = "signed out", keepCookies = false, denyPermissions = false }) {
   const reader = await createReader("darwin", "applescript");
-  const browser = await chromium.launch({ headless: false, args: values["deny-permissions"] ? [] : mediaArguments("chromium") });
-  const restricted = Boolean(values["private-evidence"] || (session && !values["masked-evidence"]));
-  const run = { ...runRecord("VoiceOver read-through", target, browser, "chromium", restricted, values.role ?? "signed out"), screenReader: "voiceover", driver: "AppleScript", heard: [] };
+  const browser = await chromium.launch({ headless: false, args: denyPermissions ? [] : mediaArguments("chromium") });
+  const run = { ...runRecord("VoiceOver read-through", target, browser, "chromium", restricted, role), screenReader: "voiceover", driver: "AppleScript", heard: [] };
   try {
     await reader.start();
     const context = await browser.newContext({ locale: "en-US", storageState: session });
-    if (!values["deny-permissions"]) await grantPermissions(context, url.href);
+    if (!denyPermissions) await grantPermissions(context, url.href);
     const page = await context.newPage();
     const response = await page.goto(url.href, { waitUntil: "domcontentloaded", timeout: 30000 });
     if (response && response.status() >= 400) throw new Error(`The target returned HTTP ${response.status()}.`);
-    const notice = values["keep-cookies"] ? null : await passCookieNotice(page);
+    const notice = keepCookies ? null : await passCookieNotice(page);
     if (notice) run.review.push(bannerNote(notice));
-    if (values["landing-ready"]) await page.locator(values["landing-ready"]).first().waitFor({ state: "visible", timeout: 15000 });
+    if (ready) await page.locator(ready).first().waitFor({ state: "visible", timeout: 15000 });
     await page.waitForLoadState("load", { timeout: 15000 }).catch(() => {});
     await waitForQuietDom(page);
     const { items, end } = await readPage(page, reader, { limit });
@@ -293,6 +279,28 @@ async function main() {
     await browser.close();
   }
   run.finishedAt = new Date().toISOString();
+  return run;
+}
+
+async function main() {
+  const { values } = parseArgs({ options: {
+    url: { type: "string" }, report: { type: "string", default: "results/reading-order.json" }, items: { type: "string", default: "200" },
+    "landing-ready": { type: "string" }, "storage-state": { type: "string" }, role: { type: "string" },
+    "private-evidence": { type: "boolean" }, "masked-evidence": { type: "boolean" }, "keep-cookies": { type: "boolean" }, "deny-permissions": { type: "boolean" },
+  } });
+  if (!values.url) throw new Error("Pass --url.");
+  if (process.platform !== "darwin") throw new Error("The read-through needs VoiceOver on macOS.");
+  const limit = Number(values.items);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 2000) throw new Error("--items must be 1–2000.");
+  const session = values["storage-state"];
+  if (session && (!values["landing-ready"] || !values.role)) throw new Error("--storage-state needs --role and a --landing-ready selector that exists only when signed in.");
+  const url = supportedUrl(values.url);
+  const source = resolve(values.report);
+  const restricted = Boolean(values["private-evidence"] || (session && !values["masked-evidence"]));
+  const run = await readThrough({
+    url, target: url.origin + url.pathname, source, limit, session, restricted, ready: values["landing-ready"], role: values.role,
+    keepCookies: values["keep-cookies"], denyPermissions: values["deny-permissions"],
+  });
   const saved = redactEvidence(run, restricted);
   await writeJson(source, saved);
   const prefix = source.replace(/\.json$/i, "");
