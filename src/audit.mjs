@@ -16,6 +16,7 @@ import { sequenceChecks, sequenceFindings, stepContext } from "./sequence.mjs";
 import { resolveAi } from "./ai-models.mjs";
 import { runVision } from "./vision.mjs";
 import { checkBaseline, driftChecks } from "./baseline.mjs";
+import { addSuggestedFixes } from "./fixes.mjs";
 import { activeFocus, ariaEvidence, checkSemantics, hasTargetFocus, locate, stableFocus } from "./focus.mjs";
 
 const fixture = new URL("../fixtures/candidates.html", import.meta.url);
@@ -526,6 +527,7 @@ export async function runAudit(values, sharedSession) {
       console.log(`Vision check skipped: ${ai.reason}`);
     }
   }
+  addSuggestedFixes(report.checks);
   report.checkpoints = summarize(report.checks);
   report.result = auditResult(report, report.required, browserOnly);
   if (values.baseline) {

@@ -1,18 +1,140 @@
 {
-  "about": "Planted accessibility bugs. Each page must raise at least one rule from each group in expect. Clean pages must raise no fail or needs-review finding.",
+  "about": "Planted accessibility bugs. Each page must raise at least one rule from each group in expect. Clean pages must raise no fail or needs-review finding. fix names the suggested fix template one of the findings must carry; fixVerified means discovery must also have checked that fix on the page.",
   "pages": [
-    { "page": "clean-form.html", "clean": true },
-    { "page": "clean-dialog.html", "clean": true },
-    { "page": "missing-label.html", "bug": "A text field has no label", "expect": [["label", "sr-read-without-name"]] },
-    { "page": "label-in-name.html", "bug": "The visible label is not in the accessible name", "expect": [["sr-label-in-name", "label-content-name-mismatch"]] },
-    { "page": "focus-order.html", "bug": "Positive tabindex makes focus jump around", "expect": [["kb-focus-order", "tabindex"]] },
-    { "page": "focus-trap.html", "bug": "Tab cannot leave the notes widget", "expect": [["kb-trap"]] },
-    { "page": "dialog-no-return.html", "bug": "Closing the dialog drops focus on the page body", "expect": [["kb-focus-return", "kb-focus-lost", "sr-dialog-role"]] },
-    { "page": "silent-toast.html", "bug": "A toast appears with no live region", "expect": [["sr-message-silent"]] },
-    { "page": "hidden-focus.html", "bug": "An off-screen link takes focus", "expect": [["kb-focus-hidden", "kb-focus-covered"]] },
-    { "page": "broken-skip-link.html", "bug": "The skip link points nowhere and there is no main landmark", "expect": [["kb-skip-link", "skip-link"], ["landmark-one-main", "sr-no-bypass", "region"]] },
-    { "page": "heading-structure.html", "bug": "Headings skip levels, one is empty, and there is no h1", "expect": [["heading-order", "page-has-heading-one", "empty-heading"]] },
-    { "page": "vague-links.html", "bug": "Several links are called Read more or Click here", "expect": [["nav-ambiguous-links", "sr-link-purpose", "sr-repeated-name"]] },
-    { "page": "reflow-flip.html", "bug": "At narrow widths CSS reverses the visual order", "expect": [["kb-reflow-order"]] }
+    {
+      "page": "clean-form.html",
+      "clean": true
+    },
+    {
+      "page": "clean-dialog.html",
+      "clean": true
+    },
+    {
+      "page": "missing-label.html",
+      "bug": "A text field has no label",
+      "expect": [
+        [
+          "label",
+          "sr-read-without-name"
+        ]
+      ],
+      "fix": "label-for",
+      "fixVerified": true
+    },
+    {
+      "page": "label-in-name.html",
+      "bug": "The visible label is not in the accessible name",
+      "expect": [
+        [
+          "sr-label-in-name",
+          "label-content-name-mismatch"
+        ]
+      ],
+      "fix": "label-in-name"
+    },
+    {
+      "page": "focus-order.html",
+      "bug": "Positive tabindex makes focus jump around",
+      "expect": [
+        [
+          "kb-focus-order",
+          "tabindex"
+        ]
+      ],
+      "fix": "tabindex"
+    },
+    {
+      "page": "focus-trap.html",
+      "bug": "Tab cannot leave the notes widget",
+      "expect": [
+        [
+          "kb-trap"
+        ]
+      ],
+      "fix": "no-trap"
+    },
+    {
+      "page": "dialog-no-return.html",
+      "bug": "Closing the dialog drops focus on the page body",
+      "expect": [
+        [
+          "kb-focus-return",
+          "kb-focus-lost",
+          "sr-dialog-role"
+        ]
+      ],
+      "fix": "return-focus"
+    },
+    {
+      "page": "silent-toast.html",
+      "bug": "A toast appears with no live region",
+      "expect": [
+        [
+          "sr-message-silent"
+        ]
+      ],
+      "fix": "live-region"
+    },
+    {
+      "page": "hidden-focus.html",
+      "bug": "An off-screen link takes focus",
+      "expect": [
+        [
+          "kb-focus-hidden",
+          "kb-focus-covered"
+        ]
+      ],
+      "fix": "hidden-focus"
+    },
+    {
+      "page": "broken-skip-link.html",
+      "bug": "The skip link points nowhere and there is no main landmark",
+      "expect": [
+        [
+          "kb-skip-link",
+          "skip-link"
+        ],
+        [
+          "landmark-one-main",
+          "sr-no-bypass",
+          "region"
+        ]
+      ],
+      "fix": "skip-link"
+    },
+    {
+      "page": "heading-structure.html",
+      "bug": "Headings skip levels, one is empty, and there is no h1",
+      "expect": [
+        [
+          "heading-order",
+          "page-has-heading-one",
+          "empty-heading"
+        ]
+      ],
+      "fix": "headings"
+    },
+    {
+      "page": "vague-links.html",
+      "bug": "Several links are called Read more or Click here",
+      "expect": [
+        [
+          "nav-ambiguous-links",
+          "sr-link-purpose",
+          "sr-repeated-name"
+        ]
+      ],
+      "fix": "link-context"
+    },
+    {
+      "page": "reflow-flip.html",
+      "bug": "At narrow widths CSS reverses the visual order",
+      "expect": [
+        [
+          "kb-reflow-order"
+        ]
+      ],
+      "fix": "reflow"
+    }
   ]
 }

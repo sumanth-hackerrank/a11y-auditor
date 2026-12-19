@@ -57,6 +57,7 @@ export function readContext() {
     focused: true,
     tag: element.tagName.toLowerCase(),
     id: element.id || undefined,
+    html: element.cloneNode(false).outerHTML.slice(0, 600),
     role: element.getAttribute("role") || undefined,
     visibleLabel,
     accessibleName,
@@ -90,7 +91,7 @@ const label = (context) => context?.accessibleName || context?.visibleLabel || c
 // steps: [{ number, key, context, heard: [phrases] }] in order. Returns findings for review.
 export function sequenceFindings(steps) {
   const findings = [];
-  const add = (kind, step, summary, extra = {}) => findings.push({ kind, step: step.number, key: step.key, summary, ...extra });
+  const add = (kind, step, summary, extra = {}) => findings.push({ kind, step: step.number, key: step.key, summary, html: step.context?.html, ...extra });
 
   // Direction: within one page and dialog, each Tab should move forward in reading order; Shift+Tab backward.
   const runs = [];
@@ -169,7 +170,7 @@ export function sequenceChecks(findings, foundBy = "Sequence check") {
     const rule = sequenceRules[finding.kind];
     return {
       id: `sequence-${finding.kind}`, result: "needs-review", step: finding.step, key: finding.key, journeyStep: true,
-      checkpoint: rule.checkpoint, summary: finding.summary, foundBy, issueType: "Needs Review",
+      checkpoint: rule.checkpoint, summary: finding.summary, foundBy, issueType: "Needs Review", ...(finding.html && { sourceCode: finding.html }),
       rule: { id: `sequence-${finding.kind}`, description: finding.summary, help: rule.help, url: rule.url, tags: [rule.wcag, "sequence"], severity: "Moderate" },
     };
   });
