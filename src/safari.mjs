@@ -78,12 +78,12 @@ export function safariBrowser() {
       const using = modifiers.size ? ` using {${[...modifiers].map((item) => `${names[item]} down`).join(", ")}}` : "";
       await osascript(`tell application "System Events" to key code ${keyCodes[name]}${using}`);
     },
-    // After a load, Safari can leave keyboard focus in its toolbar. From the address bar, Tab enters the page.
-    async focusPage() {
+    // Closes every window and opens the address in a new one, whose page gets keyboard focus.
+    async reopen(url) {
+      await osascript(`tell application "Safari"\nactivate\nclose every window\nmake new document with properties {URL:${literal(url)}}\nend tell`);
+      await delay(500);
+      await this.open(url);
       await osascript('tell application "Safari" to activate');
-      await osascript('tell application "System Events" to key code 37 using {command down}');
-      await delay(300);
-      await this.press("Tab");
       await delay(300);
     },
     async close() {

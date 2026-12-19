@@ -124,8 +124,10 @@ export function silentItems({ heard, whole, positions = true }) {
       if (squashText(element.innerText) !== part) return false;
       // A badge such as "3" must be spoken with the item it belongs to, not just somewhere on the page.
       const near = element.closest(controls) ?? element.parentElement;
-      // Without positions, the badge counts as spoken when its control was read with it, such as "Inbox 3 button".
-      if (!positions) return !spoken.includes(squashText(near.innerText));
+      // The badge counts as spoken when its control was read with it, such as "Inbox 3 button". A reader
+      // without positions cannot show more, and with positions the item's place can land on a neighbor.
+      if (spoken.includes(squashText(near.innerText))) return false;
+      if (!positions) return true;
       return !read.some(({ element: item, raw }) => (item === element || near.contains(item) || item.contains(element))
         && (raw.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some((word) => word === part || (part.length > 1 && word.includes(part))));
     });
