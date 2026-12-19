@@ -40,7 +40,16 @@ export function safariBrowser() {
     },
     async start() {
       version = await osascript('version of application "Safari"');
-      await osascript('tell application "Safari"\nactivate\nif (count of documents) = 0 then make new document\nend tell');
+      // Safari can refuse Apple events for a moment right after its settings change, so try a few times.
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await osascript('tell application "Safari"\nactivate\nif (count of documents) = 0 then make new document\nend tell', 30000);
+          break;
+        } catch (error) {
+          if (attempt >= 4) throw error;
+          await delay(3000 * attempt);
+        }
+      }
       try {
         await run("1 + 1");
       } catch (error) {

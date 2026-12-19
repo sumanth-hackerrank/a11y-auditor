@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { diffChunks, mergeFindings, reviewMarkdown } from "../src/pr-review.mjs";
+
+const diff = `diff --git a/src/a.mjs b/src/a.mjs
+--- a/src/a.mjs
++++ b/src/a.mjs
+@@ -10,3 +10,4 @@ export function a() {
+ const x = 1;
+-const y = 2;
++const y = 3;
++const z = 4;
+ return x;
+diff --git a/docs/b.md b/docs/b.md
+--- a/docs/b.md
++++ b/docs/b.md
+@@ -1 +1 @@
+-old
++new
+`;
+
+test("the diff is cut into chunks with new-file line numbers, and only code files are reviewed", () => {
+  const { chunks, commentable } = diffChunks(diff);
+  assert.equal(chunks.length, 1);
+  assert.equal(chunks[0].file, "src/a.mjs");
+  assert.deepEqual(chunks[0].lines.map((line) => line.trim()), ["10   const x = 1;", "11 + const y = 3;", "12 + const z = 4;", "13   return x;"]);
+  assert.deepEqual([...commentable.get("src/a.mjs")], [10, 11, 12, 13]);
+  assert.ok(!commentable.has("docs/b.md"));
+});
+
+test("findings two models raise near the same line come first", () => {
+  const merged = mergeFindings([
+    { model: "A", findings: [{ file: "src/a.mjs", line: 11, severity: "medium", problem: "y is wrong", fix: "f" }, { file: "src/a.mjs", line: 40, severity: "low", problem: "p", fix: "f" }] },
+    { model: "B", findings: [{ file: "src/a.mjs", line: 13, severity: "high", problem: "y again", fix: "f" }] },
+  ]);
+  assert.deepEqual(merged.map(({ line, models, severity }) => [line, models, severity]), [[11, ["A", "B"], "high"], [40, ["A"], "low"]]);
+  const text = reviewMarkdown(merged, ["A", "B"], []);
+  assert.match(text, /two or more models \(1\)/);
+  assert.match(text, /one model, to judge \(1\)/);
+});

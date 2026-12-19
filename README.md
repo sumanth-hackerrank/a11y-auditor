@@ -108,6 +108,7 @@ In GitHub Actions, set these under **Settings > Secrets and variables > Actions*
 |---|---|---|---|
 | `A11Y_AI_PROVIDER`, `A11Y_AI_MODEL` | variable | `ollama`, `qwen2.5:7b` | the AI judge in the accuracy workflow |
 | `A11Y_VISION_PROVIDER`, `A11Y_VISION_MODEL` | variable | `ollama`, `qwen2.5vl:3b` | the vision job |
+| `A11Y_REVIEW_MODELS` | variable | `ollama:qwen2.5-coder:7b,ollama:llama3.1:8b` | the multi-model pull request review |
 | `GEMINI_API_KEY`, `GROQ_API_KEY`, `AI_GATEWAY_API_KEY` | secret | none | only if you choose that provider |
 
 Keys belong in your shell, a local `.env` file that Git ignores, or Actions secrets. Never commit them.
@@ -166,6 +167,10 @@ npm run vision -- results/voiceover.json        # on a report you already have
 ```
 
 The model gets a view cut from the map around each step and its neighbours, sized to stay sharp, not the whole page. It looks for visible labels missing from the spoken name, visible text that was never announced, moves that look out of order, and visible groups that were not named. Focus direction is decided from positions; the model only backs that up. Its findings are advisory.
+
+## Multi-model review of pull requests
+
+Every pull request gets a review from several AI models (`.github/workflows/ai-pr-review.yml`). Each model reads the changed code in parts and lists real problems with a line and a fix. Findings that two or more models raise near the same line come first; findings from one model are listed for a person to judge. They are posted as one review on the pull request. By default two open models run in Ollama on the runner (`qwen2.5-coder:7b` and `llama3.1:8b`), so no key is needed. To change them, set the repository variable `A11Y_REVIEW_MODELS`, for example `ollama:qwen2.5-coder:7b,gemini:gemini-2.5-flash,groq:llama-3.3-70b-versatile`, with the matching secrets. Locally, `A11Y_REVIEW_MODELS=cli:claude,ollama:qwen2.5-coder:7b node src/pr-review.mjs --base origin/main` prints the same review. The review never blocks a merge.
 
 ## All the guides
 
