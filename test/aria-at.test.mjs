@@ -71,6 +71,9 @@ test("recall counts the words a person heard that the capture also holds", () =>
   assert.equal(recall("Lettuce check box not checked", "Lettuce, check box, not checked"), 1);
   assert.equal(recall("Lettuce check box not checked", "Lettuce check box checked"), 0.8);
   assert.equal(recall("\uFFFCLettuce", "Lettuce"), 1);
+  assert.equal(recall("W3C website link", "W 3C website, link"), 1);
+  assert.equal(recall("including J.P.E. Hartmann", "including J dot P dot E. Hartmann"), 1);
+  assert.equal(recall("the dot com page", "the dot com page"), 1, "A spoken word 'dot' stays between longer words");
   assert.equal(recall("", "anything"), null);
   assert.equal(recall("Print Page button\nYou are currently on a button. To click this button, press Control-Option-Space.", "Print Page button"), 1);
   assert.equal(judgeAssertion("Role 'checkbox' is conveyed", "Lettuce You are currently on a checkbox."), false);
@@ -92,6 +95,7 @@ test("the phrase judge decides ARIA-AT assertions the way a person reads them", 
   assert.equal(judgeAssertion("Position of the radio button, 2, is conveyed", "Thick crust radio button 2 of 3"), true);
   assert.equal(judgeAssertion("Numeric value, '5', is not conveyed", "Temperature slider 5"), null, "Depends on how the rest was heard");
   assert.equal(judgeAssertion("Name 'W3C website' is conveyed", "W 3C website, link"), true);
+  assert.equal(judgeAssertion("Text of the tab panel, 'Danish countrymen, including J.P.E. Hartmann.', is conveyed", "his Danish countrymen, including J dot P dot E. Hartmann."), true);
   assert.equal(judgeAssertion("State of the radio button, 'unchecked', is conveyed", "Regular crust, radio button, not checked, 1 of 3"), true);
   assert.equal(judgeAssertion("State of the radio button, 'checked', is conveyed", "Thin crust selected radio button, 3 of 3"), true);
   assert.equal(judgeAssertion("Row number of the cell, '1', is conveyed", "01-Jan-16, row 2, Date, column 1"), false);
@@ -119,6 +123,8 @@ test("the summary separates capture errors from judging errors", () => {
   assert.equal(summary.missedByCapture, 1);
   assert.equal(summary.falseAlarmsOnCapture, 1);
   assert.equal(summary.aiJudged, 0);
+  assert.equal(summary.disagreementsFromCapture, 2);
+  assert.equal(summary.disagreementsOnOwnOutput, 0);
   const markdown = markdownReport({ at: "nvda", summary, rows, meta: { reports: 1, source: "test", browser: "Chromium" } });
   assert.match(markdown, /Speech captured \| 50% \(1\)/);
   assert.match(markdown, /AI checks .* \| not run/);

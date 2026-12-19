@@ -34,8 +34,14 @@ jobs:
         include:
           - os: macos-15
             reader: voiceover
+            browser: chromium
+          # ARIA-AT recorded VoiceOver for macOS 26 with Safari, so this run matches both.
+          - os: macos-26
+            reader: voiceover
+            browser: safari
           - os: windows-2025
             reader: nvda
+            browser: chromium
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     steps:
@@ -52,7 +58,8 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
       - run: npm ci
-      - run: npx playwright install chromium
+      - if: matrix.browser == 'chromium'
+        run: npx playwright install chromium
       - run: npx guidepup setup --ci
       - if: runner.os == 'Windows'
         run: npx guidepup install nvda
@@ -65,7 +72,7 @@ jobs:
           PLANS: ${{ inputs.plans }}
           LIMIT: ${{ inputs.limit }}
         run: |
-          args=(--aria-at aria-at-tests --at "${{ matrix.reader }}" --output results/aria-at --save-reports results/aria-at/reports-${{ matrix.reader }}.json)
+          args=(--aria-at aria-at-tests --at "${{ matrix.reader }}" --browser "${{ matrix.browser }}" --output results/aria-at --save-reports results/aria-at/reports-${{ matrix.reader }}.json)
           [ -n "$PLANS" ] && args+=(--plans "$PLANS")
           [ -n "$LIMIT" ] && args+=(--limit "$LIMIT")
           mkdir -p results/aria-at
@@ -73,6 +80,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: aria-at-accuracy-${{ matrix.reader }}
+          name: aria-at-accuracy-${{ matrix.reader }}-${{ matrix.browser }}
           path: results/
           if-no-files-found: ignore

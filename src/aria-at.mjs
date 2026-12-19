@@ -201,7 +201,23 @@ export const scenarioKey = (directory, scenario) => `${directory}|${scenario.tit
 export const withoutHints = (text) => (text ?? "").replace(/You are currently (?:on|in)\b[\s\S]*$/i, "").trim();
 
 // Speech words, ignoring punctuation, case, and the replacement character some testers pasted.
-export const wordsOf = (text) => (text ?? "").normalize("NFKC").toLowerCase().replace(/[\uFFFC\uFFFD]/g, " ").match(/[\p{L}\p{N}]+/gu) ?? [];
+// Readers say the same thing in different spellings: NVDA reads "W3C" as "W 3C" and the initials
+// "J.P.E." as "J dot P dot E". Both forms become the same words before they are compared.
+export function wordsOf(text) {
+  const raw = (text ?? "").normalize("NFKC").toLowerCase().replace(/[\uFFFC\uFFFD]/g, " ").match(/[\p{L}\p{N}]+/gu) ?? [];
+  const words = [];
+  for (let index = 0; index < raw.length; index++) {
+    const word = raw[index];
+    const single = (value) => /^\p{L}$/u.test(value ?? "");
+    if (word === "dot" && single(raw[index - 1]) && single(raw[index + 1])) continue;
+    if (single(word) && /^\p{N}/u.test(raw[index + 1] ?? "")) {
+      words.push(word + raw[++index]);
+      continue;
+    }
+    words.push(word);
+  }
+  return words;
+}
 
 // How much of what the person heard the automation also captured, counting repeated words.
 export function recall(human, captured) {
@@ -249,7 +265,8 @@ const stateWords = {
 const anyPhrase = (speech, list) => list.some((phrase) => containsPhrase([speech], phrase));
 // NVDA can split a word such as "W3C" into "W 3C", so names also match with the spaces left out.
 const squash = (value) => wordsOf(value).join("");
-const hasText = (speech, term) => containsPhrase([speech], term) || (squash(term).length > 3 && squash(speech).includes(squash(term)));
+const hasText = (speech, term) => containsPhrase([speech], term) || ` ${wordsOf(speech).join(" ")} `.includes(` ${wordsOf(term).join(" ")} `)
+  || (squash(term).length > 3 && squash(speech).includes(squash(term)));
 
 // A transparent stand-in for a person: decides an ARIA-AT assertion from speech text alone, the way
 // this project checks control speech. Returns null when it cannot judge the assertion.
@@ -302,6 +319,10 @@ export function summarizeAccuracy(rows) {
   const assertions = measured.flatMap((row) => row.assertions);
   const missed = measured.flatMap((row) => row.assertions.filter((item) => item.human === true && item.fromCapture === false));
   const falseAlarms = measured.flatMap((row) => row.assertions.filter((item) => item.human === false && item.fromCapture === true));
+  const disagreements = measured.flatMap((row) => row.assertions.filter((item) => typeof item.fromCapture === "boolean" && item.fromCapture !== item.human));
+  // A check that already disagrees with the person on their own output points at the person's verdict or
+  // at the phrase check. One that agrees on their output but not on the capture points at the capture.
+  const fromCaptureOnly = disagreements.filter((item) => item.fromHumanOutput === item.human).length;
   return {
     scenarios: rows.length,
     withHumanResult: measured.length,
@@ -318,13 +339,15 @@ export function summarizeAccuracy(rows) {
     aiJudged: verdicts("fromAi").length,
     aiAgreementOnCapture: agree("fromAi"),
     missedByCapture: missed.length,
+    disagreementsFromCapture: fromCaptureOnly,
+    disagreementsOnOwnOutput: disagreements.length - fromCaptureOnly,
     falseAlarmsOnCapture: falseAlarms.length,
   };
 }
 
 export function markdownReport({ at, summary, rows, meta }) {
   const lines = [
-    `## ARIA-AT accuracy: ${at === "nvda" ? "NVDA" : "VoiceOver"}`,
+    `## ARIA-AT accuracy: ${at === "nvda" ? "NVDA" : "VoiceOver"}${meta.browserName ? ` with ${meta.browserName}` : ""}`,
     "",
     `Compared with human results from ${meta.reports} final ARIA-AT reports (${meta.source}). ${meta.browser}.`,
     "",
@@ -339,6 +362,8 @@ export function markdownReport({ at, summary, rows, meta }) {
     `| AI checks that agree with the human verdict, using the automated capture | ${summary.aiJudged ? `${percent(summary.aiAgreementOnCapture)} of ${summary.aiJudged}` : "not run"} |`,
     `| Conveyed according to the person, missed in the capture | ${summary.missedByCapture} |`,
     `| Not conveyed according to the person, found in the capture | ${summary.falseAlarmsOnCapture} |`,
+    `| Disagreements caused by the capture (the check agrees on the person's own output) | ${summary.disagreementsFromCapture} |`,
+    `| Disagreements already on the person's own output (their verdict or the phrase check) | ${summary.disagreementsOnOwnOutput} |`,
     `| Scenarios that failed to run | ${summary.errors} |`,
     "",
     "<details><summary>Lowest agreement</summary>",
@@ -357,9 +382,11 @@ export function markdownReport({ at, summary, rows, meta }) {
 const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/json" };
 
 // Serves the ARIA-AT tests folder, and nothing above it.
-export async function serveFolder(folder) {
+export async function serveFolder(folder, extra = {}) {
   const root = resolve(folder);
   const server = createServer(async (request, response) => {
+    const pathname = new URL(request.url, "http://localhost").pathname;
+    if (Object.hasOwn(extra, pathname)) return response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(extra[pathname]);
     try {
       const path = normalize(join(root, decodeURIComponent(new URL(request.url, "http://localhost").pathname)));
       if (path !== root && !path.startsWith(root + sep)) return response.writeHead(403).end();
@@ -400,15 +427,44 @@ export async function runScenario(page, reader, address, scenario, timing = {}) 
   return listen(reader, timing);
 }
 
+// The same scenario in real Safari. The setup button runs through JavaScript, and the key goes through
+// System Events, so VoiceOver hears what a person's key press would cause.
+export async function runSafariScenario(safari, reader, address, scenario, timing = {}) {
+  await safari.open(address);
+  await safari.evaluate("document.querySelector('.button-run-test-setup')?.click(); 'ok'");
+  await delay(timing.settleMs ?? 600);
+  await safari.front();
+  await reader.clearSpokenPhraseLog();
+  await safari.press(scenario.key);
+  return listen(reader, timing);
+}
+
+// Checks that VoiceOver announces a focus change in Safari before any scenario counts.
+async function verifySafariCapture(safari, reader, serverUrl) {
+  const probe = new URL("__speech-probe.html", serverUrl).href;
+  await safari.open(probe);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await safari.evaluate("document.getElementById('probe-start').focus(); 'ok'");
+    await delay(400);
+    await reader.clearSpokenPhraseLog();
+    await safari.press("Tab");
+    const heard = await listen(reader, { quietMs: 800, maxMs: 4000 });
+    if (heard.some((phrase) => /speech capture probe/i.test(phrase))) return;
+    if (attempt === 2) throw new Error(`VoiceOver did not announce the probe in Safari. It said: ${JSON.stringify(heard)}.`);
+  }
+}
+
 async function main() {
   const { values } = parseArgs({ options: {
     "aria-at": { type: "string" }, at: { type: "string" }, output: { type: "string", default: "results/aria-at" },
     plans: { type: "string" }, limit: { type: "string" }, reports: { type: "string" }, "save-reports": { type: "string" },
-    "judge-model": { type: "string" }, "quiet-ms": { type: "string", default: "1000" }, "max-ms": { type: "string", default: "6000" },
+    "judge-model": { type: "string" }, browser: { type: "string", default: "chromium" }, "quiet-ms": { type: "string", default: "1000" }, "max-ms": { type: "string", default: "6000" },
   } });
   if (!values["aria-at"]) throw new Error("Pass --aria-at with the path of a w3c/aria-at checkout.");
   const at = values.at ?? { darwin: "voiceover", win32: "nvda" }[process.platform];
   if (!Object.hasOwn(atIds, at)) throw new Error("Pass --at nvda or --at voiceover.");
+  if (!["chromium", "safari"].includes(values.browser)) throw new Error("--browser must be chromium or safari.");
+  if (values.browser === "safari" && (process.platform !== "darwin" || at !== "voiceover")) throw new Error("--browser safari needs VoiceOver on macOS.");
   const wanted = values.plans?.split(",").map((plan) => plan.trim()).filter(Boolean);
   const limit = values.limit ? Number(values.limit) : Infinity;
   const timing = { quietMs: Number(values["quiet-ms"]), maxMs: Number(values["max-ms"]) };
@@ -429,21 +485,18 @@ async function main() {
   const judge = modelId && (process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_OIDC_TOKEN) ? (await import("./ai-recipes.mjs")).judgeSpeech : null;
   if (modelId && !judge) console.log("Skipped the AI checks: set AI_GATEWAY_API_KEY to run them.");
 
-  const { createAuditSession, verifyCapture } = await import("./audit.mjs");
-  const session = createAuditSession({ browserOnly: false });
-  const server = await serveFolder(join(values["aria-at"], "tests"));
+  const testsFolder = join(values["aria-at"], "tests");
+  const server = await serveFolder(testsFolder, {
+    "/__speech-probe.html": '<!doctype html><html lang="en"><title>Speech check</title><button id="probe-start">Start probe</button><button>Speech capture probe maple</button></html>',
+  });
   const rows = [];
   let browserName = "";
-  try {
-    const { browser, reader } = await session.open();
-    browserName = `Chromium ${browser.version()}`;
-    await verifyCapture(browser, reader, { speechMs: 6000 });
-    const context = await browser.newContext({ locale: "en-US" });
-    const page = await context.newPage();
+  const flat = (text) => text.replace(/\s+/g, " ").trim();
+  const runAll = async (runOne) => {
     for (const [index, scenario] of queue.entries()) {
       const row = { directory: scenario.directory, testId: scenario.testId, title: scenario.title, key: scenario.key, human: scenario.human, captured: [], recall: null, assertions: [] };
       try {
-        row.captured = await runScenario(page, reader, new URL(scenario.page, server.url).href, scenario, timing);
+        row.captured = await runOne(new URL(scenario.page, server.url).href, scenario);
       } catch (error) {
         row.error = error.message.split("\n")[0].slice(0, 200);
       }
@@ -462,24 +515,55 @@ async function main() {
         fromCapture: row.captured.length ? judgeAssertion(text, speech) : false, fromAi: aiVerdicts?.[item]?.conveyed ?? null,
       }));
       rows.push(row);
-      const flat = (text) => text.replace(/\s+/g, " ").trim();
       console.log(`${index + 1}/${queue.length} ${scenario.directory} | ${scenario.title} | ${scenario.key} | recall ${row.recall === null ? "n/a" : row.recall.toFixed(2)} | heard: ${row.error ? `error ${row.error}` : flat(row.captured.join(" / "))} | person heard: ${flat(withoutHints(scenario.human.output))}`);
     }
-    await context.close();
+  };
+  try {
+    if (values.browser === "safari") {
+      const { prepareSafari, safariBrowser } = await import("./safari.mjs");
+      const { createReader } = await import("./screen-readers.mjs");
+      await prepareSafari();
+      const reader = await createReader("darwin", "applescript");
+      const safari = safariBrowser();
+      try {
+        await reader.start();
+        await safari.start();
+        browserName = `Safari ${safari.version}`;
+        await verifySafariCapture(safari, reader, server.url);
+        await runAll((address, scenario) => runSafariScenario(safari, reader, address, scenario, timing));
+      } finally {
+        await safari.close();
+        await reader.stop().catch((error) => console.error(error.message));
+      }
+    } else {
+      const { createAuditSession, verifyCapture } = await import("./audit.mjs");
+      const session = createAuditSession({ browserOnly: false });
+      try {
+        const { browser, reader } = await session.open();
+        browserName = `Chromium ${browser.version()}`;
+        await verifyCapture(browser, reader, { speechMs: 6000 });
+        const context = await browser.newContext({ locale: "en-US" });
+        const page = await context.newPage();
+        await runAll((address, scenario) => runScenario(page, reader, address, scenario, timing));
+        await context.close();
+      } finally {
+        await session.close().catch((error) => console.error(error.message));
+      }
+    }
   } finally {
     await server.close();
-    await session.close().catch((error) => console.error(error.message));
   }
 
   const summary = summarizeAccuracy(rows);
   const meta = { reports: new Set(queue.map(({ human: item }) => item.reportId)).size, source: ariaAtEndpoint, browser: `Run with ${browserName}; ARIA-AT ${at === "nvda" ? "NVDA results use Chrome" : "VoiceOver results mostly use Safari"}` };
-  const markdown = markdownReport({ at, summary, rows, meta });
+  const label = values.browser === "safari" ? `${at}-safari` : at;
+  const markdown = markdownReport({ at, summary, rows, meta: { ...meta, browserName } });
   await mkdir(values.output, { recursive: true });
-  await writeFile(join(values.output, `${at}.json`), JSON.stringify({ at, measuredAt: new Date().toISOString(), meta, summary, rows }, null, 2));
-  await writeFile(join(values.output, `${at}.md`), markdown);
+  await writeFile(join(values.output, `${label}.json`), JSON.stringify({ at, browser: browserName, measuredAt: new Date().toISOString(), meta, summary, rows }, null, 2));
+  await writeFile(join(values.output, `${label}.md`), markdown);
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `${markdown}\n`);
   console.log(markdown);
-  console.log(`ACCURACY_SUMMARY ${JSON.stringify({ at, ...summary })}`);
+  console.log(`ACCURACY_SUMMARY ${JSON.stringify({ at, browser: browserName, ...summary })}`);
   for (const row of rows) {
     for (const item of row.assertions.filter((entry) => typeof entry.fromCapture === "boolean" && entry.fromCapture !== entry.human)) {
       console.log(`DISAGREE ${at} | ${row.directory} | ${row.title} | ${item.text} | person: ${item.human} | phrase check on their output: ${item.fromHumanOutput} | on capture: ${item.fromCapture} | person heard: ${withoutHints(row.human.output).replace(/\s+/g, " ")} | captured: ${row.captured.join(" / ").replace(/\s+/g, " ")}`);
