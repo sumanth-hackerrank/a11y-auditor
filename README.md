@@ -37,10 +37,10 @@ AI checks give a second opinion on what a screen reader announced. They never ch
 ```sh
 A11Y_AI_PROVIDER=cli:claude npm run ai-review -- results/voiceover.json   # Claude Code, already signed in
 A11Y_AI_PROVIDER=ollama npm run ai-review -- results/voiceover.json       # Ollama on this computer
-A11Y_AI_PROVIDER=github GITHUB_MODELS_TOKEN=... npm run ai-review -- results/nvda.json
+A11Y_AI_PROVIDER=gemini GEMINI_API_KEY=... npm run ai-review -- results/nvda.json  # Gemini free tier
 ```
 
-`cli:gemini`, `cli:codex`, `gemini`, and `groq` work too. In GitHub Actions they use GitHub Models with no setup. See [step 11](docs/11-accuracy-and-ai.md).
+`cli:gemini`, `cli:codex`, `cli:ollama`, and `groq` work too. In GitHub Actions, the accuracy workflow runs a free model in Ollama on the runner, with no setup. See [step 11](docs/11-accuracy-and-ai.md).
 
 The [testing guides](docs/guides/README.md) explain what to test, how to test it, and how to fix it. They include the [architecture](docs/guides/architecture.md).
 

@@ -20,7 +20,7 @@ const judgeSystem = [
   "Accept the screen reader's usual wording for roles and states, for example 'check box' or 'tick box' for checkbox, 'unticked' for not checked, 'grouping' for group, 'selected' for a checked radio button.",
   "A name, value, or position is conveyed only if its words are present. Do not assume anything that was not spoken.",
   "For an assertion that says something is NOT conveyed, answer conveyed: true when it was correctly left out.",
-  "Answer every assertion once, with a short reason.",
+  "Answer every assertion once, with a reason of fewer than ten words.",
 ].join(" ");
 
 const batchSchema = z.strictObject({

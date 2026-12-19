@@ -31,7 +31,6 @@ The AI checks are optional, and the scripted results never depend on them. Choos
 
 | Provider | `A11Y_AI_PROVIDER` | What you need | Default model |
 | --- | --- | --- | --- |
-| GitHub Models, free | `github` | `GITHUB_TOKEN` in GitHub Actions with `models: read`, or locally a personal access token with the Models permission in `GITHUB_MODELS_TOKEN` | `openai/gpt-4.1-mini` |
 | Ollama on your computer, free | `ollama` | [Ollama](https://ollama.com) running, and `ollama pull qwen2.5:7b`. `OLLAMA_HOST` if it is not on this computer | `qwen2.5:7b` |
 | Google Gemini, free tier | `gemini` | `GEMINI_API_KEY` from Google AI Studio | `gemini-2.5-flash` |
 | Groq, free tier | `groq` | `GROQ_API_KEY` from the Groq console | `llama-3.3-70b-versatile` |
@@ -47,6 +46,9 @@ A11Y_AI_PROVIDER=cli:claude npm run ai-review -- results/voiceover.json
 # With Ollama
 ollama pull qwen2.5:7b
 A11Y_AI_PROVIDER=ollama npm run aria-at -- --aria-at ../aria-at --plans checkbox
+
+# Judge a saved run again, without a screen reader
+A11Y_AI_PROVIDER=cli:claude npm run aria-at -- --rejudge results/aria-at/nvda.json
 ```
 
 | Recipe | What it does | Where |
@@ -58,4 +60,4 @@ A11Y_AI_PROVIDER=ollama npm run aria-at -- --aria-at ../aria-at --plans checkbox
 
 An AI answer never changes a result. It is a second opinion for the person who reviews an inconclusive or failed check. The accuracy run measures how often the judge agrees with the people who recorded ARIA-AT results, so you can decide how far to trust it.
 
-In GitHub Actions, the accuracy workflow uses GitHub Models through `GITHUB_TOKEN`, so the AI checks need no setup. To use another provider there, add the repository variable `A11Y_AI_PROVIDER`, and a secret such as `GEMINI_API_KEY`. Free tiers limit requests per minute and per day, so a run spaces its requests out, and a request that fails leaves those scenarios without an AI answer.
+In GitHub Actions, the accuracy workflow judges the captured speech in a separate Linux job, with the free `qwen2.5:7b` model in Ollama on the runner, so the AI checks need no account or key. To use another provider there, add the repository variables `A11Y_AI_PROVIDER` and `A11Y_AI_MODEL`, and a secret such as `GEMINI_API_KEY`. Free tiers limit requests per minute and per day, so a run sends several scenarios per request and spaces requests out, and a request that fails leaves those scenarios without an AI answer. GitHub Models, which used to be free in GitHub Actions, was retired in July 2026.

@@ -392,7 +392,7 @@ export function markdownReport({ at, summary, rows, meta }) {
     `| Scenarios where the capture holds at least 80% of the human output | ${percent(summary.closeToHuman)} |`,
     `| Phrase checks that agree with the human verdict, using the human output | ${percent(summary.ruleAgreementOnHumanOutput)} of ${summary.ruleJudgedOnHumanOutput} |`,
     `| Phrase checks that agree with the human verdict, using the automated capture | ${percent(summary.ruleAgreementOnCapture)} of ${summary.ruleJudgedOnCapture} |`,
-    `| AI checks that agree with the human verdict, using the automated capture | ${summary.aiJudged ? `${percent(summary.aiAgreementOnCapture)} of ${summary.aiJudged}` : "not run"} |`,
+    `| AI checks that agree with the human verdict, using the automated capture | ${summary.aiJudged ? `${percent(summary.aiAgreementOnCapture)} of ${summary.aiJudged}${meta.ai ? ` (${meta.ai})` : ""}` : "not run"} |`,
     `| Conveyed according to the person, missed in the capture | ${summary.missedByCapture} |`,
     `| Not conveyed according to the person, found in the capture | ${summary.falseAlarmsOnCapture} |`,
     `| Disagreements caused by the capture (the check agrees on the person's own output) | ${summary.disagreementsFromCapture} |`,
@@ -510,7 +510,7 @@ export async function judgeWithAi(rows, ai, at, batchSize = 6) {
     const batch = pending.slice(start, start + batchSize);
     const begun = Date.now();
     try {
-      const results = await judgeSpeechBatch({ model: ai.model, screenReader: at, items: batch.map((row) => ({ speech: row.captured, assertions: row.assertions.map(({ text }) => text) })) });
+      const results = await judgeSpeechBatch({ model: ai.model, screenReader: at, timeoutMs: 300_000, items: batch.map((row) => ({ speech: row.captured, assertions: row.assertions.map(({ text }) => text) })) });
       batch.forEach((row, index) => row.assertions.forEach((item, slot) => { item.fromAi = results[index][slot]?.conveyed ?? null; item.aiReason = results[index][slot]?.reason; }));
     } catch (error) {
       failures++;
@@ -529,8 +529,9 @@ async function main() {
   const { values } = parseArgs({ options: {
     "aria-at": { type: "string" }, at: { type: "string" }, output: { type: "string", default: "results/aria-at" },
     plans: { type: "string" }, limit: { type: "string" }, reports: { type: "string" }, "save-reports": { type: "string" },
-    "ai-provider": { type: "string" }, "ai-model": { type: "string" }, "ai-batch": { type: "string", default: "6" }, browser: { type: "string", default: "chromium" }, "quiet-ms": { type: "string", default: "1000" }, "max-ms": { type: "string", default: "6000" },
+    rejudge: { type: "string" }, "ai-provider": { type: "string" }, "ai-model": { type: "string" }, "ai-batch": { type: "string", default: "6" }, browser: { type: "string", default: "chromium" }, "quiet-ms": { type: "string", default: "1000" }, "max-ms": { type: "string", default: "6000" },
   } });
+  if (values.rejudge) return rejudge(values.rejudge, values);
   if (!values["aria-at"]) throw new Error("Pass --aria-at with the path of a w3c/aria-at checkout.");
   const at = values.at ?? { darwin: "voiceover", win32: "nvda" }[process.platform];
   if (!Object.hasOwn(atIds, at)) throw new Error("Pass --at nvda or --at voiceover.");
@@ -619,16 +620,22 @@ async function main() {
   }
 
   if (ai.model) await judgeWithAi(rows, ai, at, Number(values["ai-batch"]));
-  const summary = summarizeAccuracy(rows);
   const meta = { reports: new Set(queue.map(({ human: item }) => item.reportId)).size, source: ariaAtEndpoint, browser: `Run with ${browserName}; ARIA-AT ${at === "nvda" ? "NVDA results use Chrome" : "VoiceOver results mostly use Safari"}` };
   const label = values.browser === "safari" ? `${at}-safari` : at;
-  const markdown = markdownReport({ at, summary, rows, meta: { ...meta, browserName } });
-  await mkdir(values.output, { recursive: true });
-  await writeFile(join(values.output, `${label}.json`), JSON.stringify({ at, browser: browserName, measuredAt: new Date().toISOString(), meta, summary, rows }, null, 2));
-  await writeFile(join(values.output, `${label}.md`), markdown);
+  const summary = await finish({ at, label, rows, meta, browserName, output: values.output });
+  process.exitCode = summary.captured === 0 ? 2 : 0;
+}
+
+// Writes the JSON, the Markdown table, and the log lines for one reader.
+async function finish({ at, label, rows, meta, browserName, output, ai = null }) {
+  const summary = summarizeAccuracy(rows);
+  const markdown = markdownReport({ at, summary, rows, meta: { ...meta, browserName, ai } });
+  await mkdir(output, { recursive: true });
+  await writeFile(join(output, `${label}.json`), JSON.stringify({ at, label, browser: browserName, ai, measuredAt: new Date().toISOString(), meta, summary, rows }, null, 2));
+  await writeFile(join(output, `${label}.md`), markdown);
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `${markdown}\n`);
   console.log(markdown);
-  console.log(`ACCURACY_SUMMARY ${JSON.stringify({ at, browser: browserName, ...summary })}`);
+  console.log(`ACCURACY_SUMMARY ${JSON.stringify({ at, browser: browserName, ai, ...summary })}`);
   for (const row of rows) {
     for (const item of row.assertions.filter((entry) => entry.scored !== false && typeof entry.fromAi === "boolean" && entry.fromAi !== entry.human)) {
       console.log(`AI_DISAGREE ${at} | ${row.directory} | ${row.title} | ${item.text} | person: ${item.human} | AI: ${item.fromAi} (${item.aiReason ?? ""}) | phrase check: ${item.fromCapture} | captured: ${row.captured.join(" / ").replace(/\s+/g, " ")}`);
@@ -637,7 +644,19 @@ async function main() {
       console.log(`DISAGREE ${at} | ${row.directory} | ${row.title} | ${item.text} | person: ${item.human} | phrase check on their output: ${item.fromHumanOutput} | on capture: ${item.fromCapture} | AI: ${item.fromAi} | person heard: ${withoutHints(row.human.output).replace(/\s+/g, " ")} | captured: ${row.captured.join(" / ").replace(/\s+/g, " ")}`);
     }
   }
-  process.exitCode = summary.captured === 0 ? 2 : 0;
+  return summary;
+}
+
+// Adds AI verdicts to a saved run, without a screen reader. CI runs this on Linux with Ollama.
+async function rejudge(file, values) {
+  const saved = JSON.parse(await readFile(file, "utf8"));
+  const ai = await resolveAi({ ...process.env, ...(values["ai-provider"] && { A11Y_AI_PROVIDER: values["ai-provider"] }), ...(values["ai-model"] && { A11Y_AI_MODEL: values["ai-model"] }) });
+  if (!ai.model) throw new Error(`No AI checks: ${ai.reason}`);
+  console.log(`AI checks with ${ai.label} on ${file}.`);
+  const failures = await judgeWithAi(saved.rows, ai, saved.at, Number(values["ai-batch"]));
+  const label = `${saved.label ?? saved.at}-ai`;
+  await finish({ at: saved.at, label, rows: saved.rows, meta: saved.meta, browserName: saved.browser, output: values.output, ai: ai.label });
+  process.exitCode = failures && failures * Number(values["ai-batch"]) >= saved.rows.length ? 2 : 0;
 }
 
 if (import.meta.main) main().catch((error) => { console.error(error.message); process.exitCode = 2; });

@@ -21,8 +21,6 @@ on:
 
 permissions:
   contents: read
-  # Lets GITHUB_TOKEN call GitHub Models, which is free, for the optional AI checks.
-  models: read
 
 env:
   # The ARIA-AT tests that were current when this workflow was written. Update to measure newer tests.
@@ -68,14 +66,6 @@ jobs:
       - name: Measure agreement with ARIA-AT human results
         shell: bash
         env:
-          # AI checks use GitHub Models for free. Set the repository variables A11Y_AI_PROVIDER and
-          # A11Y_AI_MODEL, and a secret such as GEMINI_API_KEY, to use another provider.
-          A11Y_AI_PROVIDER: ${{ vars.A11Y_AI_PROVIDER || 'github' }}
-          A11Y_AI_MODEL: ${{ vars.A11Y_AI_MODEL }}
-          GITHUB_TOKEN: ${{ github.token }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
           PLANS: ${{ inputs.plans }}
           LIMIT: ${{ inputs.limit }}
         run: |
@@ -88,5 +78,57 @@ jobs:
         if: always()
         with:
           name: aria-at-accuracy-${{ matrix.reader }}-${{ matrix.browser }}
+          path: results/
+          if-no-files-found: ignore
+
+  # The AI checks run afterwards on Linux, on the speech each reader captured. By default they use a
+  # free model in Ollama on the runner, so they need no account or key. Set the repository variables
+  # A11Y_AI_PROVIDER and A11Y_AI_MODEL, and a secret such as GEMINI_API_KEY, to use another provider.
+  ai-judge:
+    needs: accuracy
+    if: always()
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - artifact: voiceover-chromium
+            label: voiceover
+          - artifact: voiceover-safari
+            label: voiceover-safari
+          - artifact: nvda-chromium
+            label: nvda
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      A11Y_AI_PROVIDER: ${{ vars.A11Y_AI_PROVIDER || 'ollama' }}
+      A11Y_AI_MODEL: ${{ vars.A11Y_AI_MODEL || 'qwen2.5:7b' }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: aria-at-accuracy-${{ matrix.artifact }}
+          path: captured
+      - name: Start Ollama with a free model
+        if: env.A11Y_AI_PROVIDER == 'ollama'
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          (ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &)
+          for attempt in $(seq 1 30); do curl -sf http://127.0.0.1:11434/api/version && break; sleep 2; done
+          ollama pull "$A11Y_AI_MODEL"
+      - name: Ask the AI judge about the captured speech
+        run: npm run aria-at -- --rejudge "captured/aria-at/${{ matrix.label }}.json" --output results/aria-at-ai
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aria-at-ai-${{ matrix.artifact }}
           path: results/
           if-no-files-found: ignore

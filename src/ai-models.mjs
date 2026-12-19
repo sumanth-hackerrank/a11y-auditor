@@ -1,8 +1,8 @@
-// Chooses the model for the optional AI checks. Most options are free: GitHub Models (also in GitHub
-// Actions, through GITHUB_TOKEN), Ollama on this computer, Gemini or Groq free tiers, or an AI command
-// line tool that is already installed and signed in, such as Claude Code, Gemini CLI, or Codex.
+// Chooses the model for the optional AI checks. Most options are free: Ollama on this computer or in a
+// CI job, Gemini or Groq free tiers, or an AI command line tool that is already installed and signed
+// in, such as Claude Code, Gemini CLI, or Codex.
 //
-//   A11Y_AI_PROVIDER  github | ollama | gemini | groq | gateway | cli:claude | cli:gemini | cli:codex | cli:ollama
+//   A11Y_AI_PROVIDER  ollama | gemini | groq | gateway | cli:claude | cli:gemini | cli:codex | cli:ollama
 //   A11Y_AI_MODEL     model ID; each provider has a default. A11Y_JUDGE_MODEL is read too, for older setups.
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
@@ -13,7 +13,6 @@ import { z } from "zod";
 const exec = promisify(execFile);
 
 export const apiProviders = {
-  github: { label: "GitHub Models", baseURL: "https://models.github.ai/inference", keys: ["GITHUB_MODELS_TOKEN", "GITHUB_TOKEN"], model: "openai/gpt-4.1-mini", structured: true, minIntervalMs: 4500 },
   gemini: { label: "Google Gemini", baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/", keys: ["GEMINI_API_KEY", "GOOGLE_API_KEY"], model: "gemini-2.5-flash", structured: true, minIntervalMs: 4500 },
   groq: { label: "Groq", baseURL: "https://api.groq.com/openai/v1", keys: ["GROQ_API_KEY"], model: "llama-3.3-70b-versatile", structured: false, minIntervalMs: 2500 },
   ollama: { label: "Ollama", baseURL: "http://127.0.0.1:11434/v1", keys: [], model: "qwen2.5:7b", structured: true, minIntervalMs: 0 },
@@ -42,7 +41,7 @@ export async function resolveAi(env = process.env, { exists = commandExists } = 
   let provider = (env.A11Y_AI_PROVIDER || "").trim().toLowerCase();
   // Older setups gave only a gateway model ID.
   if (!provider && modelId && (env.AI_GATEWAY_API_KEY || env.VERCEL_OIDC_TOKEN)) provider = "gateway";
-  if (!provider) return { reason: "No AI provider is set. Set A11Y_AI_PROVIDER, for example to github, ollama, or cli:claude." };
+  if (!provider) return { reason: "No AI provider is set. Set A11Y_AI_PROVIDER, for example to ollama or cli:claude." };
 
   if (provider.startsWith("cli:")) {
     const tool = cliTools[provider.slice(4)];

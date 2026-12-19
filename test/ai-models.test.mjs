@@ -13,10 +13,11 @@ const exists = async () => true;
 
 test("each provider needs its own key, and the AI checks stay off until a provider is chosen", async () => {
   assert.match((await resolveAi({}, { exists })).reason, /No AI provider/);
-  assert.match((await resolveAi({ A11Y_AI_PROVIDER: "github" }, { exists })).reason, /GITHUB_MODELS_TOKEN or GITHUB_TOKEN/);
-  const github = await resolveAi({ A11Y_AI_PROVIDER: "github", GITHUB_TOKEN: "t" }, { exists });
-  assert.equal(github.label, "GitHub Models openai/gpt-4.1-mini");
-  assert.equal(github.model.modelId, "openai/gpt-4.1-mini");
+  assert.match((await resolveAi({ A11Y_AI_PROVIDER: "gemini" }, { exists })).reason, /GEMINI_API_KEY or GOOGLE_API_KEY/);
+  const groq = await resolveAi({ A11Y_AI_PROVIDER: "groq", GROQ_API_KEY: "k" }, { exists });
+  assert.equal(groq.label, "Groq llama-3.3-70b-versatile");
+  assert.equal(groq.model.modelId, "llama-3.3-70b-versatile");
+  assert.match((await resolveAi({ A11Y_AI_PROVIDER: "github" }, { exists })).reason, /Unknown AI provider/, "GitHub Models was retired in July 2026");
   assert.equal((await resolveAi({ A11Y_AI_PROVIDER: "gemini", GEMINI_API_KEY: "k", A11Y_AI_MODEL: "gemini-2.0-flash" }, { exists })).label, "Google Gemini gemini-2.0-flash");
   assert.ok((await resolveAi({ A11Y_AI_PROVIDER: "ollama" }, { exists })).model, "Ollama needs no key");
   assert.equal((await resolveAi({ A11Y_JUDGE_MODEL: "openai/gpt-5", AI_GATEWAY_API_KEY: "k" }, { exists })).model, "openai/gpt-5", "Older gateway setups still work");
