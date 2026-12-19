@@ -55,13 +55,15 @@ try {
   const relativeToConfig = (path) => resolve(dirname(configPath), path);
   const suite = suiteSchema.parse(await readJson(configPath));
   const wanted = values.cases && values.cases !== "all" ? new Set(values.cases.split(",").map((id) => id.trim()).filter(Boolean)) : null;
-  const selected = inShard(suite.cases.filter(({ role, id }) => (!values.role || role === values.role) && (!wanted || wanted.has(id))), values.shard);
+  const unknown = wanted ? [...wanted].filter((id) => !suite.cases.some((entry) => entry.id === id)) : [];
+  if (unknown.length) throw new Error(`No suite case is called ${unknown.map((id) => `"${id}"`).join(", ")}.`);
+  const matching = suite.cases.filter(({ role, id }) => (!values.role || role === values.role) && (!wanted || wanted.has(id)));
+  if (!matching.length) throw new Error(`No cases matched${values.role ? ` role "${values.role}"` : ""}${wanted ? " the --cases list" : ""}.`);
+  const selected = inShard(matching, values.shard);
+  // More machines than cases leaves some shards with nothing to do, which is fine.
   if (selected.length === 0) {
-    if (values.shard || wanted) {
-      console.log("No cases for this shard or selection.");
-      process.exit(0);
-    }
-    throw new Error(`No cases matched role "${values.role}".`);
+    console.log("No cases for this shard.");
+    process.exit(0);
   }
 
   const entries = [];

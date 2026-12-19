@@ -37,7 +37,9 @@
       "bug": "Positive tabindex makes focus jump around",
       "expect": [
         [
-          "kb-focus-order",
+          "kb-focus-order"
+        ],
+        [
           "tabindex"
         ]
       ],
@@ -91,12 +93,10 @@
       "bug": "The skip link points nowhere and there is no main landmark",
       "expect": [
         [
-          "kb-skip-link",
-          "skip-link"
+          "kb-skip-link"
         ],
         [
           "landmark-one-main",
-          "sr-no-bypass",
           "region"
         ]
       ],
@@ -119,7 +119,9 @@
       "bug": "Several links are called Read more or Click here",
       "expect": [
         [
-          "nav-ambiguous-links",
+          "nav-ambiguous-links"
+        ],
+        [
           "sr-link-purpose",
           "sr-repeated-name"
         ]

@@ -3,7 +3,7 @@ import { evidenceBundle } from "./bundle.mjs";
 import { readScreenshot, setRedaction } from "./screenshot.mjs";
 import { writeText } from "./files.mjs";
 import { speechCheckpoints } from "./speech-rules.mjs";
-import { trendChart } from "./history.mjs";
+import { historyFor, trendChart } from "./history.mjs";
 
 const escape = (value) => String(value ?? "—").replace(/[&<>"']/g, (char) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -70,9 +70,10 @@ function fixBlock(fix) {
   if (!fix?.after) return "";
   const id = `fix-${++fixCount}`;
   const checked = fix.verified === true ? `<span class="badge pass">Checked: the rule passes with this change</span>` : fix.verified === false ? `<span class="badge needs-review">Checked: the rule still fails, adjust it</span>` : "";
-  return `<section class="fix" aria-labelledby="${id}-title"><h5 id="${id}-title">Suggested fix ${checked}</h5><p>${escape(fix.explanation)}</p>
-    ${fix.before ? `<p class="where"><span>Now</span></p><pre tabindex="0" role="region" aria-label="Current code">${escape(fix.before)}</pre>` : ""}
-    <p class="where"><span>Change to</span> <button type="button" class="copy" data-copy="${id}">Copy the fix</button></p><pre id="${id}" tabindex="0" role="region" aria-label="Suggested code">${escape(fix.after)}</pre></section>`;
+  // A div, not a section: a labeled section is a landmark, and every fix would be one called "Suggested fix".
+  return `<div class="fix"><h5 id="${id}-title">Suggested fix ${checked}</h5><p>${escape(fix.explanation)}</p>
+    ${fix.before ? `<p class="where"><span>Now</span></p><pre tabindex="0" role="region" aria-label="Current code, ${id}">${escape(fix.before)}</pre>` : ""}
+    <p class="where"><span>Change to</span> <button type="button" class="copy" data-copy="${id}">Copy the fix</button></p><pre id="${id}" tabindex="0" role="region" aria-label="Suggested code, ${id}">${escape(fix.after)}</pre></div>`;
 }
 
 async function renderInstance(check, step, source, shared) {
@@ -198,7 +199,7 @@ async function renderRun({ run, source }, index, history = []) {
   const journey = others.filter((step) => step.result !== "observed");
   const checksAt = (step) => checks.filter((check) => check.step === step.number && !check.rule);
   const pending = checks.filter((check) => !check.rule && !steps.has(check.step));
-  const trend = trendChart(history.filter((entry) => entry.case === run.case && entry.reader === (run.screenReader ?? "browser-only")));
+  const trend = trendChart(historyFor(history, run));
   const lists = run.quickNav && typeof run.quickNav === "object" ? run.quickNav : null;
   const listTable = (caption, rows, headers) => rows.length ? `<details><summary>${escape(caption)} (${rows.length})</summary><table><caption>${escape(caption)}</caption><thead><tr>${headers.map((name) => `<th scope="col">${escape(name)}</th>`).join("")}</tr></thead><tbody>${rows.slice(0, 200).map((row) => `<tr>${row.map((cell) => `<td>${escape(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table></details>` : `<p>${escape(caption)}: none.</p>`;
   const quickNav = lists ? `<section class="group" id="${prefix}-lists"><h3 tabindex="-1">Screen reader lists</h3><p class="quiet">What VoiceOver's rotor and NVDA's elements list show for this page, out of context.</p>
@@ -217,7 +218,7 @@ async function renderRun({ run, source }, index, history = []) {
     }
   }))).join("");
   const { contents, html } = await renderFindings(findings, steps, source, prefix);
-  if (trend) contents.unshift({ anchor: `${prefix}-trend`, title: "Trend", count: history.filter((entry) => entry.case === run.case && entry.reader === (run.screenReader ?? "browser-only")).length });
+  if (trend) contents.unshift({ anchor: `${prefix}-trend`, title: "Trend", count: historyFor(history, run).length });
   const journeyHtml = (await Promise.all(journey.map((step) => renderStep(step, checksAt(step), source, titles)))).join("");
   const stopsHtml = (await Promise.all(stops.map((step) => renderStop(step, checksAt(step)[0], source)))).join("");
   const coverage = run.checkpoints ?? [];
@@ -228,7 +229,8 @@ async function renderRun({ run, source }, index, history = []) {
   if (lists) contents.push({ anchor: `${prefix}-lists`, title: "Screen reader lists", count: lists.headings.length + lists.links.length + lists.fields.length + lists.landmarks.length });
   if (run.heard?.length) contents.push({ anchor: `${prefix}-heard`, title: `Order read by ${run.screenReader === "nvda" ? "NVDA" : "VoiceOver"}`, count: run.heard.length });
   contents.push({ anchor: `${prefix}-coverage`, title: "Checkpoint coverage", count: coverage.length });
-  const body = `<section class="run" id="${prefix}" aria-labelledby="${prefix}-title">
+  // Runs of one journey share a title, so the landmark name carries the run number too.
+  const body = `<section class="run" id="${prefix}" aria-label="${escape(run.case)}, run ${index + 1}">
     <header class="run-head"><h2 id="${prefix}-title">${escape(run.case)}</h2> ${badge(run.result)}
       <p class="meta">${[run.target, run.role, run.screenReader, run.browser, run.startedAt && `${run.startedAt.slice(0, 16).replace("T", " ")} UTC`].filter(Boolean).map(escape).join(" · ")}</p>
       ${scoreCards(run, findings)}
