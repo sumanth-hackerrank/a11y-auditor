@@ -188,7 +188,10 @@ export async function keyboardPass(page, { limit = 400 } = {}) {
         // Coming back to the first stop is the end of the page. Coming back to a later stop means Tab
         // goes round a few controls and never reaches the rest: a trap, if Shift+Tab and Escape do not help.
         const first = stops[0];
-        if (first && stop.index !== first.index && !stop.frame) {
+        // Coming back to the first stop while visible controls were never reached is a loop too.
+        const unreached = stop.index === first?.index
+          ? (await page.evaluate((selector) => window.__keyboard.missed(selector), controls)).filter((item) => !item.impossible && !item.removed).length : 0;
+        if (first && (stop.index !== first.index || unreached) && !stop.frame) {
           const loop = stops.slice(stops.findIndex((item) => item.index === stop.index));
           const leaves = async (keys) => {
             for (const key of keys) await page.keyboard.press(key);

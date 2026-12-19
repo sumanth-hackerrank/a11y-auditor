@@ -142,7 +142,10 @@ async function readMessage(trigger) {
     ...[...document.querySelectorAll("body *")].filter((element) => visible(element) && !window.__visibleBefore.has(element) && ownText(element)),
     ...(window.__speechRecorder?.changes() ?? []).filter(visible),
   ])].filter((element) => !trigger.contains(element) && !element.contains(trigger) && element.innerText?.trim().length > 2 && element.innerText.length < 200
+    && !element.closest("a,button,input,select,textarea,label,[role=link],[role=button],[role=menuitem],[role=option],[role=tab],[role=menu],[role=listbox],ul,ol,nav")
     && !element.querySelector("a,button,input,select,textarea"));
+  // A control that says it opens something (a menu, a disclosure) is not showing a message.
+  if (trigger.hasAttribute("aria-expanded") || trigger.hasAttribute("aria-controls") || trigger.hasAttribute("aria-haspopup")) return null;
   const end = performance.now() + 1200;
   let messages = look();
   while (!messages.length && performance.now() < end) {
