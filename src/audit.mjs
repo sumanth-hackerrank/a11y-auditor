@@ -41,11 +41,14 @@ function readTiming(values) {
 
 // Polls until the match, the timeout, or, with quietMs, until speech has started and then stayed quiet
 // that long: the reader has finished, so waiting out the rest of the timeout would only cost time.
-export async function observe(read, matches, timeout = defaultTiming.speechMs, { quietMs = 0, now = Date.now, wait = delay } = {}) {
+// ready, when given, must say yes before a quiet stop: a status step stops early only once the message is
+// on the page, because the reader can speak something else (an echo, "Saving") long before the message.
+export async function observe(read, matches, timeout = defaultTiming.speechMs, { quietMs = 0, now = Date.now, wait = delay, ready = null } = {}) {
   const deadline = now() + timeout;
   let actual = await read();
   let last = JSON.stringify(actual);
   let changed = now();
+  let readySince = null;
   while (!matches(actual) && now() < deadline) {
     await wait(125);
     actual = await read();
@@ -54,7 +57,12 @@ export async function observe(read, matches, timeout = defaultTiming.speechMs, {
       last = current;
       changed = now();
     } else if (quietMs && actual?.length && now() - changed >= quietMs) {
-      break;
+      if (!ready) break;
+      // Speech heard after the message appeared counts as new, so the quiet time starts again then.
+      if (await ready()) {
+        if (readySince === null) readySince = now();
+        if (now() - Math.max(changed, readySince) >= quietMs) break;
+      }
     }
   }
   return { actual, matches: matches(actual), settledEarly: !matches(actual) && now() < deadline };
@@ -118,6 +126,12 @@ async function watchStatus(locator) {
   });
 }
 
+// Whether the expected status message is on the page yet, in its region or anywhere when no region is named.
+async function statusOnPage(page, locator, message) {
+  const text = await (locator && await locator.count() === 1 ? locator.innerText({ timeout: 500 }) : page.locator("body").innerText({ timeout: 500 })).catch(() => "");
+  return containsPhrase([text], message);
+}
+
 async function liveMode(locator) {
   if (await locator.count() !== 1) return null;
   return locator.evaluate((element) => {
@@ -139,8 +153,8 @@ function appendCheck(report, step, index, type, result, evidence = {}) {
   report.checks.push({ id: checkpoints[type].id, step: index + 1, key: stepName(step), result, selector, ...evidence });
 }
 
-async function measureSpeech(reader, matcher, ms, quietMs = defaultTiming.quietMs) {
-  return observe(() => reader.spokenPhraseLog(), matcher, ms, { quietMs });
+async function measureSpeech(reader, matcher, ms, quietMs = defaultTiming.quietMs, ready = null) {
+  return observe(() => reader.spokenPhraseLog(), matcher, ms, { quietMs, ready });
 }
 
 async function runStep(page, reader, step, index, report, timing, journey) {
@@ -189,7 +203,8 @@ async function runStep(page, reader, step, index, report, timing, journey) {
 
     const speechPromise = reader && (step.control || step.status)
       ? measureSpeech(reader, step.control ? (phrases) => matchesControlSpeech(phrases, step.control) : statusMatches,
-          step.status ? timing.statusMs : timing.speechMs, step.status ? Math.max(timing.quietMs, 2000 * Math.sign(timing.quietMs)) : timing.quietMs).then((speech) => ({ speech }), (error) => ({ error }))
+          step.status ? timing.statusMs : timing.speechMs, step.status ? Math.max(timing.quietMs, 2000 * Math.sign(timing.quietMs)) : timing.quietMs,
+          step.status ? () => statusOnPage(page, statusLocator, step.status.message) : null).then((speech) => ({ speech }), (error) => ({ error }))
       : null;
 
     const expectedFocusReached = !step.focus || await stableFocus(page, step.focus, timing);
@@ -528,7 +543,10 @@ export async function runAudit(values, sharedSession) {
   }
   report.checkpoints = summarize(report.checks);
   report.result = auditResult(report, report.required, browserOnly);
-  if (values.baseline) {
+  // A baseline keeps element ids and names, so none is written or read for private pages.
+  if (values.baseline && report.evidenceMode === "restricted") {
+    report.review = [...report.review ?? [], { id: "baseline-off", help: "No focus order baseline was kept, because evidence from signed-in or private pages stays out of saved files.", count: 1 }];
+  } else if (values.baseline) {
     try {
       const baseline = await checkBaseline(report, resolve(values.baseline), { update: values["update-baseline"] });
       report.checks.push(...driftChecks(baseline.findings));

@@ -117,7 +117,8 @@ async function runJudges(specs, chunks, log = console.log) {
     const answers = await mapLimit(chunks, ai.concurrency ?? 1, async (chunk) => {
       try {
         const { findings } = await generateJson({ model: ai.model, system: reviewSystem, prompt: `File: ${chunk.file}\n${chunk.lines.join("\n")}`, schema: findingSchema, timeoutMs: 600_000, maxOutputTokens: 1500 });
-        return findings.filter((finding) => finding.file === chunk.file);
+        // Each finding keeps the seeded diff of the chunk it came from, if any.
+        return findings.filter((finding) => finding.file === chunk.file).map((finding) => (chunk.diff ? { ...finding, diff: chunk.diff } : finding));
       } catch (error) {
         failed++;
         log(`${ai.label} failed on ${chunk.file}: ${error.message.slice(0, 200)}`);
@@ -148,10 +149,8 @@ async function calibrate(folder, minimum) {
     chunks.push(...parts.map((part) => ({ ...part, diff: bug.diff })));
   }
   const { judges, skipped, byModel } = await runJudges(judgeSpecs(), chunks);
-  // Findings carry the diff they came from, so two seeded files with the same name cannot mix.
-  const tagged = byModel.map(({ model, findings }) => ({ model, findings }));
-  for (const entry of tagged) entry.findings = entry.findings.map((finding) => ({ ...finding, diff: chunks.find((chunk) => chunk.file === finding.file)?.diff }));
-  const score = calibrationScore(bugs, tagged);
+  // Findings carry the diff of the chunk that produced them, so two seeded files with the same name cannot mix.
+  const score = calibrationScore(bugs, byModel);
   const lines = [`## AI reviewer calibration`, `Judges: ${judges.join(", ") || "none"}.${skipped.length ? ` Skipped: ${skipped.join("; ")}.` : ""}`,
     `Seeded bugs caught by at least one judge: ${Math.round(score.anyJudge * 100)}% of ${score.bugs}; by two or more: ${Math.round(score.twoOrMore * 100)}%.`,
     ...Object.entries(score.perModel).map(([model, rate]) => `- ${model}: ${Math.round(rate * 100)}%`),
@@ -160,7 +159,10 @@ async function calibrate(folder, minimum) {
   console.log(markdown);
   console.log(`REVIEW_CALIBRATION ${JSON.stringify({ anyJudge: score.anyJudge, twoOrMore: score.twoOrMore, perModel: score.perModel })}`);
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `${markdown}\n`);
-  if (judges.length && score.anyJudge < minimum) {
+  if (!judges.length) {
+    console.error("No AI judge could run, so the reviewers were not calibrated.");
+    process.exitCode = 1;
+  } else if (score.anyJudge < minimum) {
     console.error(`The judges caught ${Math.round(score.anyJudge * 100)}% of the seeded bugs, below the minimum of ${Math.round(minimum * 100)}%.`);
     process.exitCode = 1;
   }

@@ -35,7 +35,6 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm test
       - run: npm run verify:browser
-      - run: npm run suite -- --browser-only --output results/browser-suite
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -100,7 +99,7 @@ jobs:
             count=$(node -e 'console.log(require("./cases/suite.json").cases.length)')
             echo "count=$count" >> "$GITHUB_OUTPUT"
           fi
-          node src/shard.mjs matrix --cases "$(( count > 0 ? count : 1 ))" | grep '^native=' >> "$GITHUB_OUTPUT"
+          node src/shard.mjs matrix --cases "$(( count > 0 ? count : 1 ))" >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
 
   native:
@@ -125,22 +124,24 @@ jobs:
       # The fixture checks run once per reader, on the first machine.
       - if: startsWith(matrix.shard, '1/')
         run: npm run verify:native
-      # Focus order baselines from the last run on this branch, or on main.
+      # Focus order baselines from the last run on this branch, or on main: one set for every case, so a
+      # case finds its baseline whichever machine it lands on. The merge job saves the set.
       - uses: actions/cache/restore@v4
         with:
           path: baselines
-          key: baselines-${{ matrix.reader }}-${{ matrix.shard == '1/1' && 'all' || strategy.job-index }}-${{ github.head_ref || github.ref_name }}-${{ github.run_id }}
+          key: baselines-${{ github.head_ref || github.ref_name }}-${{ github.run_id }}
           restore-keys: |
-            baselines-${{ matrix.reader }}-${{ matrix.shard == '1/1' && 'all' || strategy.job-index }}-${{ github.head_ref || github.ref_name }}-
-            baselines-${{ matrix.reader }}-${{ matrix.shard == '1/1' && 'all' || strategy.job-index }}-main-
+            baselines-${{ github.head_ref || github.ref_name }}-
+            baselines-main-
       # This machine's share of the suite, with real speech. One screen reader per machine.
       - if: needs.plan.outputs.cases != 'none'
         run: npm run suite -- --output results/native-suite --shard ${{ matrix.shard }} --cases ${{ needs.plan.outputs.cases }} --baselines baselines/${{ matrix.reader }}
-      - uses: actions/cache/save@v4
+      - uses: actions/upload-artifact@v4
         if: always()
         with:
-          path: baselines
-          key: baselines-${{ matrix.reader }}-${{ matrix.shard == '1/1' && 'all' || strategy.job-index }}-${{ github.head_ref || github.ref_name }}-${{ github.run_id }}
+          name: baselines-${{ matrix.reader }}-${{ strategy.job-index }}
+          path: baselines/${{ matrix.reader }}
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -148,9 +149,35 @@ jobs:
           path: results/
           if-no-files-found: ignore
 
+  # Browser-only audits, shared across SILENT_SHARDS Linux machines.
+  silent:
+    needs: plan
+    if: needs.plan.outputs.cases != 'none'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.silent) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run suite -- --browser-only --output results/native-suite --shard ${{ matrix.shard }} --cases ${{ needs.plan.outputs.cases }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: deque-browseronly-reports-${{ strategy.job-index }}
+          path: results/
+          if-no-files-found: ignore
+
   # One report per reader from all of its machines.
   merge:
-    needs: [plan, native]
+    needs: [plan, native, silent]
     if: always() && needs.plan.outputs.cases != 'none'
     runs-on: ubuntu-latest
     steps:
@@ -175,7 +202,7 @@ jobs:
             history-main-
       - name: Merge each reader's shards
         run: |
-          for reader in voiceover nvda; do
+          for reader in voiceover nvda browseronly; do
             files=$(ls shards/deque-$reader-reports-*/native-suite/suite.json 2>/dev/null || true)
             if [ -n "$files" ]; then node src/merge-reports.mjs --name "Audit with $reader" --output "results/merged-$reader" --history "history/$reader.json" $files; fi
           done
@@ -184,6 +211,31 @@ jobs:
           if [ -f results/merged-voiceover/suite.json ] && [ -f results/merged-nvda/suite.json ]; then
             node src/compare-readers.mjs results/merged-voiceover/suite.json results/merged-nvda/suite.json --output results/compare
           fi
+      # The focus order baselines: last saved set, with this run's files on top, saved once for every machine.
+      - uses: actions/cache/restore@v4
+        with:
+          path: baselines
+          key: baselines-${{ github.head_ref || github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            baselines-${{ github.head_ref || github.ref_name }}-
+            baselines-main-
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: baselines-*
+          path: new-baselines
+      - name: Collect baselines from every machine
+        run: |
+          for folder in new-baselines/baselines-*; do
+            [ -d "$folder" ] || continue
+            reader=$(basename "$folder" | sed -E 's/^baselines-(.*)-[0-9]+$/\1/')
+            mkdir -p "baselines/$reader" && cp -R "$folder"/. "baselines/$reader/"
+          done
+          ls -R baselines 2>/dev/null | head -50 || true
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: baselines
+          key: baselines-${{ github.head_ref || github.ref_name }}-${{ github.run_id }}
       - uses: actions/cache/save@v4
         if: always()
         with:

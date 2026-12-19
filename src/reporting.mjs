@@ -3,7 +3,7 @@ import { evidenceBundle } from "./bundle.mjs";
 import { readScreenshot } from "./screenshot.mjs";
 import { writeText } from "./files.mjs";
 import { speechCheckpoints } from "./speech-rules.mjs";
-import { trendChart } from "./history.mjs";
+import { historyFor, trendChart } from "./history.mjs";
 
 const escape = (value) => String(value ?? "—").replace(/[&<>"']/g, (char) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -174,7 +174,7 @@ async function renderRun({ run, source }, index, history = []) {
   const journey = others.filter((step) => step.result !== "observed");
   const checksAt = (step) => checks.filter((check) => check.step === step.number && !check.rule);
   const pending = checks.filter((check) => !check.rule && !steps.has(check.step));
-  const trend = trendChart(history.filter((entry) => entry.case === run.case && entry.reader === (run.screenReader ?? "browser-only")));
+  const trend = trendChart(historyFor(history, run));
   const lists = run.quickNav && typeof run.quickNav === "object" ? run.quickNav : null;
   const listTable = (caption, rows, headers) => rows.length ? `<details><summary>${escape(caption)} (${rows.length})</summary><table><caption>${escape(caption)}</caption><thead><tr>${headers.map((name) => `<th scope="col">${escape(name)}</th>`).join("")}</tr></thead><tbody>${rows.slice(0, 200).map((row) => `<tr>${row.map((cell) => `<td>${escape(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table></details>` : `<p>${escape(caption)}: none.</p>`;
   const quickNav = lists ? `<section class="group" id="${prefix}-lists"><h3 tabindex="-1">Screen reader lists</h3><p class="quiet">What VoiceOver's rotor and NVDA's elements list show for this page, out of context.</p>
@@ -193,7 +193,7 @@ async function renderRun({ run, source }, index, history = []) {
     }
   }))).join("");
   const { contents, html } = await renderFindings(findings, steps, source, prefix);
-  if (trend) contents.unshift({ anchor: `${prefix}-trend`, title: "Trend", count: history.filter((entry) => entry.case === run.case && entry.reader === (run.screenReader ?? "browser-only")).length });
+  if (trend) contents.unshift({ anchor: `${prefix}-trend`, title: "Trend", count: historyFor(history, run).length });
   const journeyHtml = (await Promise.all(journey.map((step) => renderStep(step, checksAt(step), source, titles)))).join("");
   const stopsHtml = (await Promise.all(stops.map((step) => renderStop(step, checksAt(step)[0], source)))).join("");
   const coverage = run.checkpoints ?? [];
