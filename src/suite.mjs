@@ -8,6 +8,7 @@ import { writeHtmlReport } from "./reporting.mjs";
 import { writeViolations } from "./violations.mjs";
 import { createAuditSession, runAudit } from "./audit.mjs";
 import { inShard } from "./shard.mjs";
+import { appendHistory } from "./history.mjs";
 
 const text = z.string().trim().min(1);
 const suiteSchema = z.strictObject({
@@ -44,6 +45,7 @@ try {
       "deny-permissions": { type: "boolean" },
       shard: { type: "string" },
       baselines: { type: "string" },
+      history: { type: "string" },
       "update-baseline": { type: "boolean" },
       cases: { type: "string" },
     },
@@ -105,7 +107,8 @@ try {
   });
   const htmlPath = join(values.output, "index.html");
   const workbook = await writeViolations(join(values.output, "violations.xlsx"), entries);
-  await writeHtmlReport(htmlPath, entries, suite.name, { workbook });
+  const history = values.history ? await appendHistory(resolve(values.history), entries.map(({ run }) => run)) : [];
+  await writeHtmlReport(htmlPath, entries, suite.name, { workbook, history });
   console.log(`Suite ${result}. Open ${resolve(htmlPath)}. Evidence index ${summaryPath}.`);
   process.exitCode = ["runner-error", "incomplete"].includes(result) ? 2 : result === "fail" ? 1 : 0;
 } catch (error) {

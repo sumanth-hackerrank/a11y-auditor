@@ -165,12 +165,30 @@ jobs:
         with:
           pattern: deque-*-reports-*
           path: shards
+      # Scores from earlier runs, for the trend in each report.
+      - uses: actions/cache/restore@v4
+        with:
+          path: history
+          key: history-${{ github.head_ref || github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            history-${{ github.head_ref || github.ref_name }}-
+            history-main-
       - name: Merge each reader's shards
         run: |
           for reader in voiceover nvda; do
             files=$(ls shards/deque-$reader-reports-*/native-suite/suite.json 2>/dev/null || true)
-            [ -n "$files" ] && node src/merge-reports.mjs --name "Audit with $reader" --output "results/merged-$reader" $files
+            if [ -n "$files" ]; then node src/merge-reports.mjs --name "Audit with $reader" --output "results/merged-$reader" --history "history/$reader.json" $files; fi
           done
+      - name: Compare NVDA with VoiceOver
+        run: |
+          if [ -f results/merged-voiceover/suite.json ] && [ -f results/merged-nvda/suite.json ]; then
+            node src/compare-readers.mjs results/merged-voiceover/suite.json results/merged-nvda/suite.json --output results/compare
+          fi
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: history
+          key: history-${{ github.head_ref || github.ref_name }}-${{ github.run_id }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

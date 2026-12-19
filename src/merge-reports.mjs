@@ -6,6 +6,7 @@ import { parseArgs } from "node:util";
 import { writeJson } from "./files.mjs";
 import { writeHtmlReport } from "./reporting.mjs";
 import { writeViolations } from "./violations.mjs";
+import { appendHistory } from "./history.mjs";
 
 const order = ["runner-error", "fail", "incomplete", "browser-only", "pass"];
 
@@ -15,7 +16,7 @@ export function mergedResult(results) {
 
 if (import.meta.main) {
   try {
-    const { values, positionals } = parseArgs({ allowPositionals: true, options: { output: { type: "string", default: "results/merged" }, name: { type: "string" } } });
+    const { values, positionals } = parseArgs({ allowPositionals: true, options: { output: { type: "string", default: "results/merged" }, name: { type: "string" }, history: { type: "string" } } });
     if (!positionals.length) throw new Error("Give the suite.json files to merge.");
     const entries = [];
     const runs = [];
@@ -33,7 +34,8 @@ if (import.meta.main) {
     const name = values.name ?? `Audit across ${positionals.length} machines`;
     await writeJson(join(values.output, "suite.json"), { name, result, runs });
     const workbook = await writeViolations(join(values.output, "violations.xlsx"), entries);
-    await writeHtmlReport(join(values.output, "index.html"), entries, name, { workbook });
+    const history = values.history ? await appendHistory(resolve(values.history), entries.map(({ run }) => run)) : [];
+    await writeHtmlReport(join(values.output, "index.html"), entries, name, { workbook, history });
     console.log(`Merged ${entries.length} runs from ${positionals.length} shards: ${result}. Open ${join(values.output, "index.html")}.`);
   } catch (error) {
     console.error(error.message);
