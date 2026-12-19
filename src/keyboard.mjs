@@ -163,7 +163,8 @@ async function survivesForcedColors(page, index) {
         return [part.content, part.outlineStyle, part.outlineWidth, part.borderTopStyle, part.borderTopWidth, part.borderBottomStyle, part.borderBottomWidth].join(" ");
       }).join(" ");
       const { width, height } = element.getBoundingClientRect();
-      return [outline, ...parts, style.textDecorationLine, style.fontWeight, style.transform, `${Math.round(width)}x${Math.round(height)}`, pseudo].join("|");
+      // A control that appears only on focus (hidden until :focus-within) is a visible change too.
+      return [outline, ...parts, style.textDecorationLine, style.fontWeight, style.transform, `${Math.round(width)}x${Math.round(height)}`, pseudo, style.visibility, style.opacity, style.display].join("|");
     };
     element.blur();
     const off = read();
