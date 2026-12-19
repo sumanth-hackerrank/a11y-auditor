@@ -9,18 +9,22 @@ Set `AI_GATEWAY_API_KEY` and `A11Y_PLAN_MODEL` in the shell. A model is identifi
 ```sh
 npm run plan -- --input cases/candidates-qa.md --catalog cases/candidates-catalog.json --output cases/generated-candidates.json
 npm run plan -- --validate cases/generated-candidates.json
+npm run plan -- --approve cases/generated-candidates.json --input cases/candidates-qa.md --output cases/reviewed-candidates.json
 ```
 
-The compiler sends the written QA case and catalog names and purposes to the model. It resolves selectors locally, rejects unknown targets, and stops if the model asks for a missing expectation. Exclude credentials and user data from the QA description. Keep the validated plan in version control for deterministic replays.
+The compiler sends the written QA case and catalog names and purposes to the model. It resolves selectors locally, rejects unknown targets, and stops if the model asks for a missing expectation. Exclude credentials and user data from the QA description. Review each step and expectation against the original QA case and add the computed-semantics contracts before approving the draft. Approval checks the source digest. A draft can run for investigation with `--allow-draft`, but cannot produce a native pass.
 
 ## Author or reuse a plan offline
 
 Use [the checked-in plan](../cases/candidates.json) directly or save a new JSON case with the same structure. Existing plans run without AI credentials.
 
 - `key` accepts Tab, Shift+Tab, Enter, Space, Escape, and the four arrow keys.
-- `focus` is the expected focused element after the action.
-- `control` accepts name, role, state, and value. Each array holds wording alternatives. All supplied fields must match. Use `reject` for phrases such as “not checked.”
-- `status` supplies a selector and expected message. The runner checks the message newly appeared, was announced, and did not receive focus.
+- `focus` is the expected focused element after the action. Use a CSS selector or an object such as `{"selector":"#save","frames":["#editor-frame"]}`. Open shadow roots are supported. Set `preFocus` when an activation starts from a control that the previous step did not establish.
+- `control` accepts name, role, state, and value. Each array holds wording alternatives. The supplied speech terms must match within one captured phrase. Define `semantics` with the computed role and name and any tested state or value. Use `reject` for phrases such as “not checked.”
+- `status` supplies a selector and expected message. The runner checks a new message or observed update, including repeated text, and verifies the announcement and focus. Use `status.live` to declare the expected live-region behavior.
+- `keyboard` asserts a visible result, `visibleFocus` an explicit outline contract, `noTrap` an exit from a known container, and `error` a visible message linked to its field.
+- `virtual` supports Guidepup navigation commands for headings, landmarks, and adjacent reading items. The AppleScript driver reports these as blocked.
+- Top-level `required` defines the checkpoint IDs that must pass. The default covers Focus Order, Name, Role, Value, and Status Messages. Report coverage always states the scope.
 - Optional top-level `tags` flow into Excel. Optional `impact` maps a checkpoint ID to Critical, Serious, Moderate, or Minor.
 
 Use a clean page state and assert only behavior your QA case defines. To test both supported screen readers, avoid assertions about exact punctuation and complete sentence order.

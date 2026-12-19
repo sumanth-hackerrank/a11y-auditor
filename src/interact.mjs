@@ -1,0 +1,447 @@
+import axe from "axe-core";
+import { acceptCookies, grantPermissions } from "./consent.mjs";
+import { waitForQuietDom, watchStatusMessages } from "./speech-scan.mjs";
+
+// Controls whose names suggest a lasting effect or consent are never activated.
+const unsafeName = "\\b(?:delete|remove|discard|clear|reset|end|leave|quit|exit|finish|submit|send|post|publish|share|save|sign|log ?(?:in|out)|pay|buy|purchase|order|book|checkout|confirm|accept|agree|allow|ok|okay|approve|reject|decline|invite|call|start|join|record|subscribe|unsubscribe|continue|next|download|upload|run)\\b";
+const triggerLimit = 30;
+
+// Serialized into the page, so helpers stay inside. Returns the elements of one kind in DOM order.
+function candidates({ kind, unsafe }) {
+  const visible = (element) => element.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+    && element.getBoundingClientRect().width > 0 && element.getBoundingClientRect().height > 0;
+  const all = (selector, root = document) => [...root.querySelectorAll(selector)];
+  if (kind === "menus") {
+    return all("li").flatMap((item) => {
+      const trigger = [...item.children].find((child) => child.matches("a,button,[role=button],[role=menuitem]"));
+      const menu = item.querySelector("ul,ol,[role=menu]");
+      return trigger && visible(trigger) && menu && !visible(menu) && menu.querySelector("a,button,[role=menuitem]") ? [trigger] : [];
+    });
+  }
+  if (kind === "forms") {
+    return all("form").filter((form) => visible(form) && form.querySelector("input:not([type=hidden],[type=submit],[type=button]),select,textarea"))
+      .flatMap((form) => all("button,input[type=submit],input[type=image]", form).filter((control) =>
+        ["submit", "image"].includes(control.type) && visible(control) && !control.disabled).slice(0, 1));
+  }
+  const avoid = new RegExp(unsafe, "i");
+  const handled = (element) => window.__speechRecorder?.clickable(element) || typeof element.onclick === "function"
+    || Object.keys(element).some((key) => /^__react(?:Props|EventHandlers)\$/.test(key) && element[key]?.onClick);
+  return all("button,[role=button],a[href]").filter((element) => {
+    if (!visible(element) || element.disabled || element.getAttribute("aria-disabled") === "true") return false;
+    if (element.form && ["submit", "reset", "image"].includes(element.type)) return false;
+    const inPage = /^(?:#|javascript:.*)?$/i.test(element.getAttribute("href")?.trim() ?? "");
+    if (element.matches("a") && !handled(element) && !inPage) return false;
+    const name = `${element.getAttribute("aria-label") ?? ""} ${element.textContent} ${element.title} ${element.value ?? ""}`;
+    return !avoid.test(name);
+  });
+}
+
+const pick = async (page, kind, index) => {
+  const handle = await page.evaluateHandle(([source, options, at]) =>
+    new Function(`return (${source})`)()(options)[at] ?? null, [candidates.toString(), { kind, unsafe: unsafeName }, index]);
+  return handle.asElement();
+};
+const count = (page, kind) => page.evaluate(([source, options]) =>
+  new Function(`return (${source})`)()(options).length, [candidates.toString(), { kind, unsafe: unsafeName }]);
+
+function remember() {
+  window.__visibleBefore = new WeakSet([...document.querySelectorAll("body *")].filter((element) =>
+    element.checkVisibility({ visibilityProperty: true, opacityProperty: true })));
+  window.__speechRecorder?.start();
+}
+
+// Waits for something to open and describes it. Resolves as soon as it appears.
+async function findOverlay() {
+  const visible = (element) => element.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+  const covers = (element) => {
+    const box = element.getBoundingClientRect();
+    return box.width >= innerWidth * 0.9 && box.height >= innerHeight * 0.9;
+  };
+  const look = () => {
+    const fresh = [...document.querySelectorAll("body *")].filter((element) => visible(element) && !window.__visibleBefore.has(element));
+    const dialog = fresh.find((element) => element.matches("dialog,[role=dialog],[role=alertdialog]"));
+    const floating = fresh.filter((element) => ["fixed", "absolute"].includes(getComputedStyle(element).position));
+    const mask = floating.some(covers);
+    // A name such as "lightbox" suggests a dialog even without a backdrop, so a person confirms it.
+    const called = fresh.find((element) => [...element.classList, element.id].some((token) => /(?:^|[-_])(?:modal|dialog|lightbox|popup)(?:$|[-_])/i.test(token))
+      && !covers(element) && element.innerText?.trim().length > 2);
+    const panel = dialog ?? floating.find((element) => !covers(element) && element.innerText?.trim().length > 2
+      && element.offsetWidth * element.offsetHeight > 5000 && element.querySelector("a,button,input,select,textarea,[role=menuitem],[role=option]")) ?? called;
+    if (!panel) return null;
+    const several = panel.querySelectorAll("a,button,[role=menuitem],[role=option],[role=menuitemradio]").length > 1;
+    if (!dialog && !mask && !called && !several) return null;
+    return { panel, modal: Boolean(dialog || mask || called), certain: Boolean(dialog || mask), hasRole: Boolean(dialog ?? panel.querySelector("[role=dialog],[role=alertdialog],dialog")) };
+  };
+  const end = performance.now() + 700;
+  let found = look();
+  while (!found && performance.now() < end) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    found = look();
+  }
+  if (!found) return null;
+  // Dialogs often move focus after an opening animation.
+  const limit = performance.now() + 1000;
+  const inside = () => found.panel.contains(document.activeElement);
+  while (found.modal && !inside() && performance.now() < limit) await new Promise((resolve) => setTimeout(resolve, 50));
+  return { ...found, focused: inside() };
+}
+
+// Reads what an empty submission showed, and whether anyone would hear it.
+async function readSubmission(button) {
+  const visible = (element) => element.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+  const ownText = (element) => [...element.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && child.data.trim());
+  const live = "[aria-live]:not([aria-live=off]),[role=status],[role=alert],[role=log]";
+  const look = () => [...new Set([
+    ...[...document.querySelectorAll("body *")].filter((element) => visible(element) && !window.__visibleBefore.has(element) && ownText(element)),
+    ...window.__speechRecorder.changes().filter(visible),
+  ])].filter((element) => !button.contains(element) && !element.contains(button) && element.innerText?.trim().length > 2 && element.innerText.length < 600);
+  const end = performance.now() + 1500;
+  let messages = look();
+  while (!messages.length && performance.now() < end) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    messages = look();
+  }
+  const active = document.activeElement;
+  const form = button.form;
+  const focusMoved = active !== button && active !== document.body;
+  const message = messages.filter((element) => !messages.some((other) => other !== element && other.contains(element)))[0];
+  if (!message) return null;
+  const words = messages.map((element) => element.innerText).join(" ").replace(/\s+/g, " ").trim();
+  const fields = [...form.elements].filter((field) => field.matches("input:not([type=hidden],[type=submit],[type=button]),select,textarea"));
+  // Words found in almost any instruction do not identify a field.
+  const generic = new Set(["please", "enter", "your", "form", "field", "fields", "below", "with", "this", "that", "have", "from", "correct", "error", "errors", "required"]);
+  const named = fields.some((field) => {
+    const labels = [...field.labels ?? []].map((label) => label.textContent).join(" ");
+    const around = labels || field.getAttribute("aria-label") || field.placeholder || field.parentElement.innerText || field.name;
+    return (around.toLowerCase().match(/\p{L}{4,}/gu) ?? []).some((word) => !generic.has(word) && words.toLowerCase().includes(word));
+  });
+  const marked = fields.some((field) => field.getAttribute("aria-invalid") === "true");
+  return {
+    message, text: words.slice(0, 160), focusMoved, announced: messages.some((element) => element.closest(live) || element.querySelector(live)),
+    looksLikeError: /error|invalid|required|missing|correct|please|must|cannot|can't/i.test(words), identified: named || marked,
+  };
+}
+
+const focusable = "a[href],button:not(:disabled),input:not([type=hidden],:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex]:not([tabindex^='-'])";
+
+// Dialog rules: focus stays inside, Escape closes, and focus goes back to the trigger.
+async function checkDialog(page, panel, trigger, opener, report) {
+  const where = () => panel.evaluate((element) => {
+    const active = document.activeElement;
+    return element.contains(active) ? "inside" : !active || active === document.body ? "browser" : "outside";
+  });
+  const start = await panel.evaluate((element, selector) => {
+    const first = [...element.querySelectorAll(selector)].find((item) => item.checkVisibility({ visibilityProperty: true }));
+    return { total: element.querySelectorAll(selector).length, first: !first || document.activeElement === first, inside: element.contains(document.activeElement) };
+  }, focusable);
+  if (start.inside && !start.first) await report("kb-first-focus", panel, `${opener} opens a dialog, but focus skips its first control.`);
+  if (!start.inside) await panel.evaluate((element, selector) => element.querySelector(selector)?.focus(), focusable);
+  for (let press = 0; press < Math.min(start.total + 2, 30); press++) {
+    await page.keyboard.press("Tab");
+    // Going through the browser's own buttons is how a native dialog behaves.
+    if (await where() === "outside") {
+      await report("kb-focus-escapes", panel, `Tab moves from the dialog opened by ${opener} to the page behind it.`);
+      await panel.evaluate((element, selector) => element.querySelector(selector)?.focus(), focusable);
+      break;
+    }
+  }
+  if (await where() !== "inside") await panel.evaluate((element, selector) => element.querySelector(selector)?.focus(), focusable);
+  const closed = () => panel.evaluate(async (element) => {
+    const end = performance.now() + 800;
+    while (element.isConnected && element.checkVisibility({ visibilityProperty: true, opacityProperty: true })) {
+      if (performance.now() > end) return false;
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+    return true;
+  });
+  await page.keyboard.press("Escape");
+  let how = "Escape";
+  if (!await closed()) {
+    await report("kb-escape", panel, `Escape does not close the dialog opened by ${opener}.`);
+    const close = await panel.evaluateHandle((element) => [...element.querySelectorAll("button,[role=button]")].find((item) =>
+      /^(?:close(?: dialog| window)?|cancel|dismiss|x|×|✕)$/i.test((item.getAttribute("aria-label") || item.innerText || item.title).trim())) ?? null);
+    if (!close.asElement()) return;
+    await close.asElement().click({ timeout: 1500 }).catch(() => {});
+    if (!await closed()) return;
+    how = "its close button";
+  }
+  const returned = await trigger.evaluate(async (element) => {
+    if (!element.isConnected || !element.checkVisibility()) return true;
+    for (const end = performance.now() + 700; performance.now() < end;) {
+      if (element.contains(document.activeElement)) return true;
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+    return false;
+  });
+  if (!returned) await report("kb-focus-return", trigger, `After the dialog closes with ${how}, focus does not return to ${opener}.`);
+}
+
+// Finds rows that reveal a control on hover, and checks that focus reveals it too.
+async function checkHoverRows(page, report) {
+  const rows = await page.evaluateHandle(() => {
+    const seen = new Set();
+    return [...document.querySelectorAll("tr,li,[role=row],[class*=row i],[class*=card i]")].filter((row) => {
+      const box = row.getBoundingClientRect();
+      const key = `${row.localName} ${row.className}`;
+      if (box.width < 40 || box.height < 12 || box.height > 400 || seen.has(key) || !row.checkVisibility()) return false;
+      seen.add(key);
+      return true;
+    }).slice(0, 12);
+  });
+  const visible = `(item) => item.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && item.getBoundingClientRect().width > 1`;
+  let checked = 0;
+  for (const row of (await rows.getProperties()).values()) {
+    const element = row.asElement();
+    if (!element) continue;
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => document.activeElement?.blur());
+    await element.evaluate((node, source) => {
+      const shown = new Function(`return ${source}`)();
+      window.__rowBefore = new Set([...node.querySelectorAll("a,button,[role=button]")].filter(shown));
+    }, visible);
+    if (!await element.hover({ timeout: 1000 }).then(() => true, () => false)) continue;
+    const revealed = await element.evaluateHandle(async (node, source) => {
+      const shown = new Function(`return ${source}`)();
+      const end = performance.now() + 350;
+      let found;
+      do {
+        found = [...node.querySelectorAll("a,button,[role=button]")].find((item) => shown(item) && !window.__rowBefore.has(item));
+        if (!found) await new Promise((resolve) => setTimeout(resolve, 40));
+      } while (!found && performance.now() < end);
+      return found ?? null;
+    }, visible);
+    checked++;
+    const control = revealed.asElement();
+    if (!control) continue;
+    const described = await control.evaluate((item) => (item.getAttribute("aria-label") || item.innerText || item.title || "a control").trim());
+    await page.mouse.move(0, 0);
+    const works = await element.evaluate(async (node, source) => {
+      const shown = new Function(`return ${source}`)();
+      const later = () => new Promise((resolve) => setTimeout(resolve, 250));
+      await later();
+      const name = window.__rowBefore;
+      const appeared = () => [...node.querySelectorAll("a,button,[role=button]")].find((item) => shown(item) && !name.has(item) && item.tabIndex >= 0);
+      for (const target of [...node.querySelectorAll("a[href],button,[tabindex]"), node]) {
+        if (target.tabIndex < 0) continue;
+        target.focus();
+        if (document.activeElement !== target) continue;
+        await later();
+        if (appeared()) return true;
+      }
+      return false;
+    }, visible);
+    if (!works) await report("kb-hover-only", element, `"${described}" appears when the mouse is over this row, but not when the row has keyboard focus.`);
+  }
+  return checked;
+}
+
+const describe = (element) => element.evaluate((node) => {
+  window.axe.teardown();
+  window.axe.setup(document);
+  const clone = node.cloneNode(false);
+  clone.removeAttribute("value");
+  const result = {
+    targets: [window.axe.utils.getSelector(node)], html: clone.outerHTML.slice(0, 1200),
+    computed: { name: window.axe.commons.text.accessibleText(node), role: window.axe.commons.aria.getRole(node) },
+  };
+  window.axe.teardown();
+  return result;
+});
+
+// Runs in its own context. Once armed, nothing the page tries to send or open leaves the browser.
+export async function probeInteractions(browser, { url, ready, submitForms, record, keepCookies = false, denyPermissions = false }) {
+  const context = await browser.newContext({ locale: "en-US", serviceWorkers: "block", acceptDownloads: false });
+  const stats = { menus: 0, controls: 0, forms: 0, blocked: 0, untried: 0, failed: 0 };
+  let armed = false;
+  let firstVisit = true;
+  try {
+    if (!denyPermissions) await grantPermissions(context, url);
+    const page = await context.newPage();
+    context.on("page", (popup) => { if (popup !== page) popup.close().catch(() => {}); });
+    await context.route("**/*", (route) => {
+      const request = route.request();
+      if (armed && (!["GET", "HEAD", "OPTIONS"].includes(request.method()) || request.isNavigationRequest())) {
+        stats.blocked++;
+        // An aborted navigation replaces the page with a browser error. An empty 204 response leaves it in place.
+        return request.isNavigationRequest() ? route.fulfill({ status: 204 }) : route.abort();
+      }
+      return route.fallback();
+    });
+    await context.routeWebSocket(/.*/, (socket) => {
+      const server = socket.connectToServer();
+      socket.onMessage((message) => { if (armed) stats.blocked++; else server.send(message); });
+    });
+    await watchStatusMessages(page);
+    const open = async () => {
+      armed = false;
+      await page.goto(url, { waitUntil: "domcontentloaded", timeout: 20000 });
+      // The choice is remembered, so later visits need only a quick look.
+      if (!keepCookies) await acceptCookies(page, firstVisit ? {} : { limit: 0 });
+      firstVisit = false;
+      if (ready) await page.locator(ready).first().waitFor({ state: "visible", timeout: 15000 });
+      await page.waitForLoadState("load", { timeout: 10000 }).catch(() => {});
+      await waitForQuietDom(page, { quiet: 400, limit: 4000 });
+      await page.evaluate(axe.source);
+      armed = true;
+    };
+    const report = async (rule, element, summary, options = {}) =>
+      record(page, { rule, summary, count: 1, frame: page.mainFrame(), ...await describe(element), ...options });
+
+    await open();
+    const menus = await count(page, "menus");
+    const silent = [];
+    for (let index = 0; index < menus; index++) {
+      // An open menu changes which ones count as closed, so move away first.
+      await page.evaluate(() => document.activeElement?.blur());
+      await page.mouse.move(0, 0);
+      const trigger = await pick(page, "menus", index);
+      if (!trigger) continue;
+      stats.menus++;
+      const opened = async () => trigger.evaluate(async (element) => {
+        const menu = element.parentElement.querySelector("ul,ol,[role=menu]");
+        const end = performance.now() + 500;
+        while (!menu.checkVisibility({ visibilityProperty: true, opacityProperty: true })) {
+          if (performance.now() > end) return false;
+          await new Promise((resolve) => setTimeout(resolve, 40));
+        }
+        return true;
+      });
+      await trigger.focus();
+      let shown = await opened();
+      if (!shown) {
+        await trigger.hover({ timeout: 1500 }).catch(() => {});
+        shown = await opened();
+      }
+      if (shown && !await trigger.evaluate((element) => element.hasAttribute("aria-expanded"))) silent.push(await describe(trigger));
+    }
+    if (silent.length) {
+      const trigger = page.locator(silent[0].targets[0]).first();
+      await trigger.focus();
+      await record(page, {
+        rule: "sr-opened-silently", frame: page.mainFrame(), ...silent[0], targets: silent.flatMap(({ targets }) => targets), count: silent.length,
+        summary: `${silent.length} menu${silent.length === 1 ? "" : "s"} opened on focus or hover, but the trigger has no aria-expanded.`,
+      });
+    }
+
+    await open();
+    await checkHoverRows(page, report);
+    await open();
+    for (const key of ["j", "k", "s", "/", "?", "n"]) {
+      await page.evaluate(remember);
+      await page.evaluate(() => document.activeElement?.blur());
+      const before = page.url();
+      await page.keyboard.press(key);
+      const reaction = await page.evaluate(async () => {
+        for (const end = performance.now() + 200; performance.now() < end;) {
+          const active = document.activeElement;
+          if (active && active !== document.body) return `moved focus to ${active.localName}${active.id ? `#${active.id}` : ""}`;
+          if ([...document.querySelectorAll("dialog,[role=dialog]")].some((item) => item.checkVisibility() && !window.__visibleBefore.has(item))) return "opened a dialog";
+          await new Promise((resolve) => setTimeout(resolve, 30));
+        }
+        return null;
+      });
+      if (reaction || page.url() !== before) {
+        await report("kb-character-shortcut", await page.$("body"), `Pressing "${key}" on the page ${reaction ?? "changed the address"}.`);
+        await open();
+      }
+    }
+    const total = await count(page, "triggers");
+    stats.untried = Math.max(0, total - triggerLimit);
+    const reported = new Set();
+    const dialogs = new Set();
+    const names = new Map();
+    for (let index = 0; index < Math.min(total, triggerLimit); index++) {
+      const trigger = await pick(page, "triggers", index);
+      if (!trigger) continue;
+      const before = page.url();
+      await page.evaluate(remember);
+      names.set(index, `"${await trigger.evaluate((element) => (element.getAttribute("aria-label") || element.innerText || element.title || "unnamed").trim().slice(0, 60))}"`);
+      try {
+        await trigger.click({ timeout: 1500 });
+        stats.controls++;
+      } catch {
+        stats.failed++;
+        continue;
+      }
+      const overlay = await page.evaluateHandle(findOverlay);
+      const state = await overlay.evaluate((found) => found && { modal: found.modal, certain: found.certain, hasRole: found.hasRole, focused: found.focused });
+      if (state) {
+        const panel = (await overlay.getProperty("panel")).asElement();
+        const { targets: [selector], computed } = await describe(trigger);
+        const opener = `"${computed.name || selector}"`;
+        const seen = JSON.stringify((await describe(panel)).targets);
+        const options = state.certain ? {} : { result: "needs-review" };
+        if (!reported.has(seen)) {
+          reported.add(seen);
+          if (state.modal && !state.hasRole) await report("sr-dialog-role", panel, `${opener} opens a dialog that is exposed without a dialog role.`, options);
+          if (state.modal && !state.focused) await report("sr-dialog-focus", panel, `${opener} opens a dialog, but focus stays outside it.`, options);
+        }
+        if (state.modal && state.certain && !dialogs.has(seen)) {
+          dialogs.add(seen);
+          await checkDialog(page, panel, trigger, opener, report);
+        }
+        if (!state.modal && !await trigger.evaluate((element) => element.hasAttribute("aria-expanded"))) {
+          await report("sr-opened-silently", trigger, `${opener} opens a panel, but has no aria-expanded.`);
+        }
+      }
+      // A control that removes itself must hand focus on.
+      const lost = !state && page.url() === before && await trigger.evaluate((element) =>
+        (!element.isConnected || !element.checkVisibility()) && (!document.activeElement || document.activeElement === document.body));
+      // A mouse click can lose focus where the keyboard does not, so only a repeat from the keyboard counts.
+      let confirmed = false;
+      if (lost) {
+        await open();
+        const again = await pick(page, "triggers", index);
+        if (again) {
+          await again.focus();
+          await page.keyboard.press("Enter");
+          confirmed = await again.evaluate(async (element) => {
+            for (const end = performance.now() + 1200; performance.now() < end;) {
+              await new Promise((resolve) => setTimeout(resolve, 50));
+              if (document.activeElement && document.activeElement !== document.body && document.activeElement !== element) return false;
+            }
+            return (!element.isConnected || !element.checkVisibility()) && (!document.activeElement || document.activeElement === document.body);
+          });
+        }
+      }
+      if (confirmed) {
+        const body = await page.$("body");
+        await report("kb-focus-lost", body, `${names.get(index) ?? "A control"} disappears when activated, and focus is lost.`);
+      }
+      if (state || lost || page.url() !== before) await open();
+    }
+
+    if (submitForms) {
+      const forms = await count(page, "forms");
+      for (let index = 0; index < forms; index++) {
+        await open();
+        const button = await pick(page, "forms", index);
+        if (!button) continue;
+        const blocked = stats.blocked;
+        await page.evaluate(remember);
+        try {
+          await button.click({ timeout: 1500 });
+          stats.forms++;
+        } catch {
+          stats.failed++;
+          continue;
+        }
+        const outcome = await page.evaluateHandle(readSubmission, button);
+        const state = await outcome.evaluate((found) => found && { ...found, message: undefined });
+        if (!state) continue;
+        const message = (await outcome.getProperty("message")).asElement();
+        // A blocked request can cause an error message of its own, so a person must confirm it.
+        const options = stats.blocked > blocked ? { result: "needs-review" } : {};
+        if (!state.announced && !state.focusMoved) {
+          await report("sr-form-message-silent", message, `Submitting the empty form shows "${state.text}" with no live region, and focus does not move.`, options);
+        }
+        if (state.looksLikeError && !state.identified) {
+          await report("sr-error-not-identified", message, `The message "${state.text}" does not name a field, and no field is marked invalid.`, options);
+        }
+      }
+    }
+  } finally {
+    await context.close();
+  }
+  return stats;
+}

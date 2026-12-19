@@ -1,0 +1,545 @@
+import axe from "axe-core";
+import { speechRules } from "./speech-rules.mjs";
+
+// Runs in the page before its own scripts. Recording starts only when marked.
+function installRecorder() {
+  let changed = null;
+  const nodes = new Set();
+  const before = new WeakSet();
+  // Remember which elements receive click listeners. The page sees no difference.
+  const listening = new WeakSet();
+  const typing = new WeakSet();
+  const { addEventListener } = EventTarget.prototype;
+  EventTarget.prototype.addEventListener = function (type, ...rest) {
+    if (type === "click" && this instanceof Element) listening.add(this);
+    if (/^key(?:down|up|press)$/.test(type) && this instanceof Element) typing.add(this);
+    return addEventListener.call(this, type, ...rest);
+  };
+  const liveSelector = "[aria-live],[role=status],[role=alert],[role=log]";
+  new MutationObserver((records) => {
+    if (!changed) return;
+    for (const { type, target, addedNodes } of records) {
+      const touched = type === "characterData" ? [target] : addedNodes;
+      for (const node of touched) {
+        const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+        if (element) nodes.add(element);
+      }
+    }
+  }).observe(document, { childList: true, characterData: true, subtree: true });
+  window.__speechRecorder = {
+    start() {
+      changed = true;
+      for (const region of document.querySelectorAll(liveSelector)) before.add(region);
+    },
+    changes: () => [...nodes].filter((node) => node.isConnected),
+    clickable: (element) => listening.has(element),
+    typed: (element) => typing.has(element),
+    existed: (region) => before.has(region),
+  };
+}
+
+// Serialized into the page, so every helper must stay inside this function.
+function collect() {
+  // Build and read the tree in one task, so a page that is still changing cannot invalidate it.
+  window.axe.teardown();
+  window.axe.setup(document);
+  const { text, dom, aria } = window.axe.commons;
+  const clean = (value) => (value ?? "").replace(/\s+/g, " ").trim();
+  const squash = (value) => clean(value).normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  // Children of a shadow host that no slot displays are not rendered, so axe has no entry for them.
+  const all = (selector, root = document) => [...root.querySelectorAll(selector)].filter((element) => window.axe.utils.getNodeFromTree(element));
+  const exposed = (element) => dom.isVisibleToScreenReaders(element);
+  // Content that can be scrolled into view counts as visible, including inside a scrolling panel.
+  const seen = new WeakMap();
+  const overlaps = (a, b) => a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom;
+  function reachable(element) {
+    if (!element.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false;
+    let box = element.getBoundingClientRect();
+    if (!box.width || !box.height) return [...element.children].some(onScreen);
+    let { position } = getComputedStyle(element);
+    for (let current = element; current; current = current.parentElement) {
+      const style = getComputedStyle(current);
+      const own = current.getBoundingClientRect();
+      if (/^rect\(0(?:px)?,? 0(?:px)?,? 0(?:px)?,? 0(?:px)?\)$/.test(style.clip) || /^inset\((?:50|100)%/.test(style.clipPath)) return false;
+      if (current === element || current === document.body || current === document.documentElement) continue;
+      // An absolutely positioned box ignores the overflow of ancestors that do not position it.
+      if (position === "fixed" || (position === "absolute" && style.position === "static")) continue;
+      const overflow = `${style.overflowX} ${style.overflowY}`;
+      if (/auto|scroll/.test(overflow)) box = own;
+      else if (/hidden|clip/.test(overflow) && (own.width <= 1 || own.height <= 1 || !overlaps(box, own))) return false;
+      position = style.position;
+    }
+    return box.width > 1 && box.height > 1 && box.right + window.scrollX > 0 && box.bottom + window.scrollY > 0;
+  }
+  function onScreen(element) {
+    if (!seen.has(element)) seen.set(element, reachable(element));
+    return seen.get(element);
+  }
+  const nameOf = (element) => clean(text.accessibleText(element));
+  function shown(element, announcedOnly = false) {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    const parts = [];
+    while (walker.nextNode()) {
+      const { parentElement, data } = walker.currentNode;
+      if (data.trim() && !parentElement.matches("title,desc,option") && onScreen(parentElement)
+        && (!announcedOnly || exposed(parentElement))) parts.push(data);
+    }
+    return clean(parts.join(" "));
+  }
+  const roleOf = (element) => aria.getRole(element);
+  const controls = "a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=tab],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=combobox],[role=textbox],[role=slider],[role=treeitem]";
+  const headings = "h1,h2,h3,h4,h5,h6,[role=heading]";
+  const dialogs = "dialog[open],[role=dialog],[role=alertdialog]";
+  const findings = [];
+  const quote = (value) => `"${value.length > 90 ? `${value.slice(0, 90)}…` : value}"`;
+  const emit = (rule, elements, summary, options = {}) => {
+    const list = [elements].flat();
+    const clone = list[0].cloneNode(false);
+    clone.removeAttribute("value");
+    const role = roleOf(list[0]);
+    findings.push({
+      rule, summary, count: list.length, ...options,
+      targets: list.slice(0, 10).map((element) => window.axe.utils.getSelector(element)),
+      html: clone.outerHTML.slice(0, 1200),
+      computed: exposed(list[0]) ? { name: nameOf(list[0]), role } : null,
+    });
+  };
+
+  const active = all(controls).filter((element) => exposed(element));
+  for (const element of active) {
+    const name = nameOf(element);
+    const isField = element.matches("input,select,textarea");
+    const labels = isField || element.labels?.length ? [...element.labels ?? []].filter(onScreen).map(shown).join(" ") : "";
+    const visible = labels || (isField ? "" : shown(element));
+    // Icon fonts draw a picture from a word, so that word is not a visible label.
+    const icon = [element, ...element.querySelectorAll("*")].some((item) => /icon|symbol|awesome|glyph/i.test(getComputedStyle(item).fontFamily));
+    const brackets = /\([^)]*\)/g;
+    const label = visible.replace(brackets, " ");
+    if (name && !icon && (squash(label).length > 1 || /^\d$/.test(squash(label)))) {
+      const has = (value) => squash(name).includes(squash(value));
+      const tokens = (value) => ` ${(clean(value).normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(" ")} `;
+      // A name built from the content can only differ through hidden or relabeled parts, so a person decides.
+      const replaced = isField || element.matches("[aria-label],[aria-labelledby]");
+      if (!has(visible) && !has(label)) {
+        const announced = isField ? "" : shown(element, true);
+        const certain = replaced && visible.length <= 80 && !(squash(announced).length > 1 && has(announced));
+        emit("sr-label-in-name", element, `Visible label ${quote(visible)} is missing from the accessible name ${quote(name)}.`, certain ? {} : { result: "needs-review" });
+      } else if (replaced && ![visible, label, element.innerText ?? visible, (element.innerText ?? visible).replace(brackets, " ")].some((value) =>
+        squash(value) && tokens(name).includes(tokens(value)))) {
+        // Inline markup can split a word, so this difference needs a person.
+        emit("sr-label-in-name", element, `The words of the visible label ${quote(visible)} are not whole words in the accessible name ${quote(name)}.`, { result: "needs-review" });
+      }
+    }
+    // A title is spoken as the description, so an icon glyph with a title is still understandable.
+    const explained = squash(element.title) && squash(element.title) !== squash(name);
+    if (name && !squash(name) && !explained && !/\p{Extended_Pictographic}/u.test(name)) {
+      emit("sr-symbol-name", element, `The accessible name is only ${quote(name)}.`,
+        /^[\s.,:;|_…\-–—]+$/.test(name) ? {} : { result: "needs-review" });
+    }
+    // Browsers ignore a title on a plain element inside the control, so a screen reader falls back to the address.
+    if (name && !isField && !element.matches("[aria-label],[aria-labelledby],[title]") && !squash(element.textContent)
+      && !element.querySelector("img,svg,[role=img],[aria-label],[aria-labelledby],input") && element.querySelector("[title]")) {
+      emit("sr-nested-title", element, `The only name, ${quote(name)}, is a title on an element inside the control.`);
+    }
+    const image = all("img[alt]:not([alt='']),svg[aria-label],[role=img][aria-label]", element).find((item) => {
+      const alt = squash(nameOf(item));
+      // Spoken twice only if the name itself holds it twice. An aria-label on the control replaces the image text.
+      return exposed(item) && alt && !isField && squash(visible).includes(alt) && squash(name).split(alt).length > 2;
+    });
+    if (image) emit("sr-redundant-image-name", element, `The image name ${quote(nameOf(image))} repeats the control text. Computed name: ${quote(name)}.`);
+
+    const stateful = ["aria-pressed", "aria-selected", "aria-checked", "aria-current", "aria-expanded"].some((attribute) => element.hasAttribute(attribute));
+    const styled = [...element.classList].find((value) => /^(?:is-)?(?:active|selected|checked|toggled)$/i.test(value))
+      ?? (/^(?:on|off|active|inactive|checked|unchecked)$/.test(element.dataset.state ?? "") ? `data-state=${element.dataset.state}` : null);
+    if (styled && !stateful && !element.matches("input,select,textarea,summary")) {
+      emit("sr-state-not-exposed", element, `The styling uses ${quote(styled)}, but no ARIA state is present.`);
+    }
+    const popup = /^(?:true|menu|listbox|tree|grid)$/.test(element.getAttribute("aria-haspopup") ?? "") ? "aria-haspopup"
+      : element.matches("[data-toggle=dropdown],[data-bs-toggle=dropdown]") ? "A dropdown toggle attribute" : null;
+    if (popup && !element.hasAttribute("aria-expanded")) {
+      emit("sr-popup-state", element, `${popup} is present without aria-expanded.`);
+    }
+    if (element.getAttribute("aria-invalid") === "true") {
+      const refs = `${element.getAttribute("aria-describedby") ?? ""} ${element.getAttribute("aria-errormessage") ?? ""}`.split(/\s+/);
+      if (!refs.some((id) => id && clean(document.getElementById(id)?.textContent))) {
+        emit("sr-error-not-linked", element, "The field is invalid, but no populated description or error message is referenced.");
+      }
+    }
+    if (isField && /\*\s*$/.test(labels) && !element.required && element.getAttribute("aria-required") !== "true") {
+      emit("sr-required-state", element, `The label ${quote(labels)} marks the field as required, but the field does not expose it.`);
+    }
+  }
+
+  const groupBy = (items, key) => Map.groupBy(items, key);
+  const buttons = active.filter((element) => ["button", "combobox", "textbox"].includes(roleOf(element))
+    && nameOf(element) && !element.hasAttribute("aria-describedby"));
+  for (const [key, group] of groupBy(buttons, (element) => `${roleOf(element)} ${nameOf(element)}`)) {
+    if (group.length > 1) emit("sr-repeated-name", group, `${group.length} controls are exposed as ${quote(key)}.`);
+  }
+
+  // An anchor with another role, such as a menu item, is not announced as a link.
+  const links = active.filter((element) => element.matches("a[href]") && roleOf(element) === "link");
+  const vague = /^(?:click here|click|here|there|more|read more|learn more|view|view more|details|see more|link|this|this link|page|this page|site|website|web ?site|article|continue reading)$/i;
+  for (const element of active.filter((item) => roleOf(item) === "button" && /^(?:click|click me|click here|press|press here|button|btn|image|icon|here|this)$/i.test(nameOf(item)))) {
+    emit("sr-vague-name", element, `The button is announced as ${quote(nameOf(element))}.`);
+  }
+  const dead = links.filter((element) => /^(?:#|javascript:.*)?$/i.test(element.getAttribute("href").trim()) && !/\btop\b/i.test(nameOf(element))
+    && !element.matches("[role]:not([role=link])"));
+  if (dead.length) emit("sr-link-as-button", dead, `${dead.length} link${dead.length === 1 ? " has" : "s have"} no destination, so ${dead.length === 1 ? "it acts" : "they act"} as a button but ${dead.length === 1 ? "is" : "are"} announced as a link.`);
+  if (window === window.top && links.length >= 5) {
+    const skip = active.slice(0, 3).some((element) => /^#./.test(element.getAttribute("href") ?? ""));
+    const reachable = all("main,[role=main]").some(exposed) || all(headings).some((element) => exposed(element) && nameOf(element));
+    if (!skip && !reachable) emit("sr-no-bypass", document.body, "The page has no skip link, main landmark, or heading.", { computed: null });
+  }
+  // SVG links expose an object as href, and a malformed address cannot be resolved.
+  const destination = (element) => {
+    const address = element.getAttribute("href");
+    return URL.canParse(address, document.baseURI) ? new URL(address, document.baseURI).href : address;
+  };
+  for (const [name, group] of groupBy(links.filter(nameOf), nameOf)) {
+    const destinations = new Set(group.map(destination));
+    if (vague.test(name)) emit("sr-link-purpose", group, `The link is announced as ${quote(name)}. Check whether its sentence, list item, or cell supplies the purpose.`);
+    else if (destinations.size > 1) emit("sr-link-purpose", group, `${group.length} links named ${quote(name)} lead to ${destinations.size} destinations.`);
+  }
+
+  const decorative = [];
+  for (const image of all("img[alt]:not([alt='']),[role=img][aria-label]").filter(exposed)) {
+    const name = nameOf(image);
+    if (/^[^\s]+\.(?:png|jpe?g|gif|svg|webp|avif)$/i.test(name)) {
+      emit("sr-placeholder-alt", image, `The alternative text is the file name ${quote(name)}.`,
+        image.closest("a[href],button,[role=button],[role=link]") ? { checkpoint: "1.1.1.a" } : {});
+    } else if (/^(?:decorative(?: (?:icon|image|graphic))?|spacer|placeholder|alt(?: text)?)$/i.test(name)) {
+      emit("sr-placeholder-alt", image, `The alternative text is ${quote(name)}, which is announced but says nothing.`, { checkpoint: "1.1.1.d" });
+    } else if (/^(?:(?:horizontal|vertical|decorative|gradient|thin|grey|gray|black|blue) )*(?:line|rule|divider|separator|border|gradient|bullet|swirl|shadow|background)(?: (?:graphic|image|icon|line|gif|png))?$/i.test(name)
+        || (image.offsetWidth >= 100 && image.offsetHeight > 0 && image.offsetHeight <= 12 && !image.closest(controls))) {
+      decorative.push(image);
+    } else if (/^(?:image|img|photo|picture|icon|graphic|logo)\s*\d*$/i.test(name)) {
+      emit("sr-placeholder-alt", image, `The alternative text is only ${quote(name)}.`, { result: "needs-review" });
+    }
+  }
+  if (decorative.length) emit("sr-decorative-alt", decorative, `${decorative.length} image${decorative.length === 1 ? " looks" : "s look"} decorative but ${decorative.length === 1 ? "is" : "are"} announced as ${quote(nameOf(decorative[0]))}.`);
+  const icons = all("svg").filter((element) => exposed(element) && onScreen(element) && !element.parentElement?.closest("svg")
+    && !element.matches("[role=presentation],[role=none],[role=img]") && !nameOf(element) && !clean(element.textContent)
+    && !element.closest("[role=img]"));
+  if (icons.length) emit("sr-exposed-svg", icons, `${icons.length} SVG element${icons.length === 1 ? " has" : "s have"} no name and no aria-hidden.`);
+
+  // Read styles that can carry meaning a screen reader does not receive.
+  const meaning = /(?:^|[^a-z])(warning|important|alert|error|danger|success|required|caution|failed|invalid)(?=[^a-z]|$)/i;
+  for (const element of all("body *").filter((item) => exposed(item) && onScreen(item))) {
+    const own = getComputedStyle(element);
+    const url = /url\("?([^")]+)/.exec(own.backgroundImage)?.[1];
+    const word = url && !url.startsWith("data:") && meaning.exec(url.split(/[?#]/)[0].split("/").pop())?.[1];
+    if (word && !element.matches("[role=img]") && !`${shown(element)} ${nameOf(element)}`.toLowerCase().includes(word.toLowerCase())) {
+      emit("sr-css-image", element, `The background image "${url.split(/[?#]/)[0].split("/").pop()}" suggests ${quote(word)}, but the text does not say so.`);
+    }
+    for (const side of ["::before", "::after"]) {
+      const added = /^"((?:[^"\\]|\\.)*)"( \/ .*)?$/.exec(getComputedStyle(element, side).content);
+      // An alternative after the slash means the author already decided what is announced.
+      if (added && !added[2] && /\p{L}{3}/u.test(added[1])) emit("sr-css-text", element, `${quote(added[1])} is added by the ${side} rule.`);
+    }
+  }
+
+  const isPointer = (element) => element && getComputedStyle(element).cursor === "pointer";
+  // React keeps its handlers in a property on the element instead of a DOM listener.
+  const hasClickHandler = (element) => typeof element.onclick === "function" || window.__speechRecorder?.clickable(element) || Object.keys(element).some((key) =>
+    /^__react(?:Props|EventHandlers)\$/.test(key) && typeof element[key]?.onClick === "function");
+  const clickable = [];
+  for (const element of all("body *")) {
+    if (!(element instanceof HTMLElement)) continue;
+    const handled = hasClickHandler(element);
+    if (!handled && (!isPointer(element) || isPointer(element.parentElement))) continue;
+    if (element.closest(`${controls},label`) || element.querySelector(controls) || !onScreen(element)) continue;
+    if (element.matches("[role]:not([role=none],[role=presentation],[role=img])") || clickable.some((parent) => parent.contains(element))) continue;
+    clickable.push(element);
+  }
+  // One component repeated many times is one problem to fix.
+  for (const alike of groupBy(clickable, (element) => `${element.localName} ${element.className} in ${element.parentElement.className}`).values()) {
+    for (const group of alike.length > 3 ? [alike] : alike.map((element) => [element])) {
+      const [element] = group;
+      const focusable = element.closest("[tabindex]:not([tabindex^='-'])");
+      const label = quote(shown(element) || nameOf(element) || nameOf(element.querySelector("img") ?? element) || "Unlabeled content");
+      emit("sr-clickable-no-role", group, `${label}${group.length > 1 ? ` and ${group.length - 1} similar elements` : ""} ${hasClickHandler(element) ? (group.length > 1 ? "have" : "has") + " a click handler" : (group.length > 1 ? "use" : "uses") + " a pointer cursor"}, but no control role${focusable ? ", so focus lands there without saying what it is" : " or focus"}.`);
+    }
+  }
+
+  for (const list of all("[role=tablist]").filter(exposed)) {
+    const tabs = all("[role=tab]", list);
+    if (tabs.length && !tabs.some((tab) => tab.getAttribute("aria-selected") === "true")) {
+      emit("sr-tabs-no-selection", list, `None of the ${tabs.length} tabs has aria-selected="true".`);
+    }
+  }
+  for (const dialog of all(dialogs).filter((element) => exposed(element) && onScreen(element))) {
+    if (dialog.matches(":modal") || dialog.getAttribute("aria-modal") === "true") continue;
+    const behind = active.filter((element) => !dialog.contains(element));
+    if (behind.length) emit("sr-dialog-not-modal", dialog, `${behind.length} controls outside the open dialog are still exposed.`);
+  }
+
+  // Compare the order of neighboring blocks in the code with where they are shown.
+  const rightToLeft = (element) => getComputedStyle(element).direction === "rtl";
+  const onlyControls = (element) => element.matches(controls)
+    || squash(all(controls, element).filter((item) => !item.parentElement.closest(controls)).map((item) => shown(item)).join("")) === squash(shown(element));
+  const disordered = [];
+  for (const parent of all("body, body *")) {
+    if (parent.children.length < 2 || parent.closest("svg,select,table[role=grid]") || disordered.length >= 30) continue;
+    const blocks = [...parent.children].filter((element) => element instanceof HTMLElement && onScreen(element) && exposed(element) && squash(shown(element)).length > 2
+      && !["fixed", "sticky"].includes(getComputedStyle(element).position));
+    const backward = blocks.slice(1).flatMap((next, index) => {
+      const [a, b] = [blocks[index].getBoundingClientRect(), next.getBoundingClientRect()];
+      const shared = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      const sameRow = shared >= Math.min(a.height, b.height) / 2;
+      const beside = rightToLeft(parent) ? b.left >= a.right - 2 : b.right <= a.left + 2;
+      const above = b.bottom <= a.top + 2 && Math.min(a.right, b.right) > Math.max(a.left, b.left);
+      // The order of a pair of buttons rarely changes the meaning of the page.
+      return (above || (sameRow && beside)) && !(onlyControls(blocks[index]) && onlyControls(next)) ? [[blocks[index], next]] : [];
+    });
+    if (backward.length) disordered.push({ parent, read: [...new Set(backward.flat())] });
+  }
+  for (const alike of Map.groupBy(disordered, ({ parent }) => `${parent.localName} ${parent.className}`).values()) {
+    const [{ parent, read }] = alike;
+    const seenOrder = [...read].sort((x, y) => {
+      const [a, b] = [x.getBoundingClientRect(), y.getBoundingClientRect()];
+      const sameRow = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) >= Math.min(a.height, b.height) / 2;
+      return sameRow ? (rightToLeft(parent) ? b.left - a.left : a.left - b.left) : a.top - b.top;
+    });
+    if (seenOrder.every((element, index) => element === read[index])) continue;
+    const brief = (items) => items.slice(0, 5).map((element) => quote(shown(element).slice(0, 40))).join(", then ");
+    emit("sr-reading-order", alike.map((group) => group.parent), `Read as ${brief(read)}. Shown as ${brief(seenOrder)}.${alike.length > 1 ? ` The same layout appears ${alike.length} times.` : ""}`,
+      // The guideline lists a matching order as a best practice. A longer reversed run can change the meaning.
+      read.length > 2 ? {} : { result: "advisory" });
+  }
+
+  const exposedText = squash(all("body *").filter((element) => exposed(element))
+    .map((element) => [...element.childNodes].filter((child) => child.nodeType === Node.TEXT_NODE).map((child) => child.data).join(" ")
+      + (element.getAttribute("aria-label") ?? "") + (element.getAttribute("alt") ?? "")).join(" "));
+  for (const element of all("[aria-hidden=true]")) {
+    if (element.parentElement?.closest("[aria-hidden=true]") || !onScreen(element)) continue;
+    // Background hidden on purpose while a modal dialog is open.
+    if (all(dialogs).some((dialog) => exposed(dialog) && !element.contains(dialog)) && element.querySelector(controls)) continue;
+    const visible = shown(element);
+    if (squash(visible).length > 2 && !exposedText.includes(squash(visible))) {
+      emit("sr-hidden-visible-text", element, `${quote(visible)} is visible, but is inside aria-hidden="true" and is not repeated in exposed text.`);
+    }
+  }
+
+  const options = active.filter((element) => ["radio", "checkbox"].includes(roleOf(element)) && element.getAttribute("name"));
+  for (const [key, group] of groupBy(options, (element) => `${roleOf(element)} ${element.getAttribute("name")}`)) {
+    const named = (element) => {
+      for (let group = element.closest("fieldset,[role=group],[role=radiogroup]"); group;
+        group = group.parentElement?.closest("fieldset,[role=group],[role=radiogroup]")) if (nameOf(group)) return true;
+      return false;
+    };
+    if (group.length > 1 && !group.every(named)) emit("sr-ungrouped-options", group, `${group.length} options in ${quote(key)} have no named group.`);
+  }
+
+  const unnamed = all("fieldset").filter((element) => exposed(element) && onScreen(element) && !nameOf(element)
+    && !element.matches("[role=none],[role=presentation]"));
+  if (unnamed.length) emit("sr-group-unnamed", unnamed, `${unnamed.length} fieldset${unnamed.length === 1 ? " has" : "s have"} no legend text or other name.`);
+  for (const field of active.filter((element) => element.matches("input:not([type=submit],[type=button],[type=reset],[type=image],[type=radio],[type=checkbox]),select,textarea"))) {
+    const described = (field.getAttribute("aria-describedby") ?? "").split(/\s+/).some((id) => id && clean(document.getElementById(id)?.textContent));
+    const hint = !described && [...field.parentElement.children].find((element) => element !== field && onScreen(element) && shown(element)
+      && [...element.classList].some((token) => /(?:^|[-_])(?:hint|help|helper|help-?text|description|instructions?)(?:$|[-_])/i.test(token)));
+    // With several fields in one container, the hint cannot be tied to one of them.
+    if (hint && field.parentElement.querySelectorAll("input,select,textarea").length === 1 && !squash(nameOf(field)).includes(squash(shown(hint)))) {
+      emit("sr-hint-not-linked", field, `The hint ${quote(shown(hint))} is not referenced by the field ${quote(nameOf(field))}.`);
+    }
+  }
+  const generic = new Set(["please", "enter", "your", "form", "field", "fields", "below", "with", "this", "that", "have", "from", "correct", "error", "errors", "required"]);
+  for (const form of all("form").filter((element) => exposed(element) && onScreen(element))) {
+    const fields = [...form.elements].filter((element) => element.matches("input:not([type=hidden],[type=submit],[type=button],[type=image],[type=reset]),select,textarea"));
+    const messages = "[role=alert],[class*=error i],[id*=error i],[class*=validation i],[class*=alert i]";
+    const summary = all(messages, form.parentElement).find((element) =>
+      !element.contains(form) && !element.querySelector("input,select,textarea") && !element.matches("input,select,textarea")
+      && onScreen(element) && squash(shown(element)) && (element.matches("[id*=error i],[class*=error i]") || /\b(?:errors?|invalid|incorrect|problems?)\b/i.test(shown(element))));
+    if (!summary || !fields.length || fields.some((element) => element.getAttribute("aria-invalid") === "true")) continue;
+    const said = all(messages, form.parentElement)
+      .filter((element) => !element.contains(form) && !element.querySelector("input,select,textarea") && onScreen(element)).map(shown).join(" ").toLowerCase();
+    const named = fields.some((element) => (nameOf(element).toLowerCase().match(/\p{L}{4,}/gu) ?? []).some((word) => !generic.has(word) && said.includes(word)));
+    if (!named) emit("sr-error-not-identified", summary, `The message ${quote(shown(summary))} does not name a field, and no field is marked invalid.`);
+  }
+
+  const textElements = all("body *").filter((element) => exposed(element) && onScreen(element)
+    && [...element.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && clean(child.data)));
+  const sizes = new Map();
+  for (const element of textElements) {
+    const size = parseFloat(getComputedStyle(element).fontSize);
+    // Own text only: a container must not be credited with the text of its children.
+    const own = [...element.childNodes].filter((child) => child.nodeType === Node.TEXT_NODE).map((child) => child.data).join(" ");
+    sizes.set(size, (sizes.get(size) ?? 0) + clean(own).length);
+  }
+  const bodySize = [...sizes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 16;
+  const isBold = (cell) => textElements.filter((element) => cell.contains(element))
+    .every((element) => Number(getComputedStyle(element).fontWeight) >= 600);
+  const unmarkedTables = all("table").filter((table) => {
+    if (!exposed(table) || table.matches("[role=presentation],[role=none]")) return false;
+    if (table.querySelector("table,th,[role=columnheader],[role=rowheader]")) return false;
+    const [first, ...rest] = [...table.rows].map((row) => [...row.cells].filter((cell) => shown(cell)));
+    // Cells in a thead were meant as headers, whatever they look like.
+    if (table.tHead?.rows.length && first?.length > 1 && rest.flat().length) return true;
+    return first?.length > 1 && first.every((cell) => shown(cell).length <= 60 && isBold(cell)) && rest.flat().some((cell) => !isBold(cell));
+  });
+  for (const table of unmarkedTables) emit("sr-table-headers", table, `The ${table.tHead?.rows.length ? "thead contains" : "first row is styled as"} headers, but the table has no header cells.`);
+  for (const table of all("table").filter((element) => exposed(element) && !element.querySelector("table"))) {
+    const common = /^(?:age|day|yes|no|id|all|new|old|top|key|tag|sum|min|max|job|who|why|how|end|url|pdf|usa|uk|us|eu|\p{Lu})$/iu;
+    const short = [...table.rows].flatMap((row) => [...row.cells]).filter((cell) => {
+      const value = shown(cell);
+      return (cell.matches("th") || isBold(cell)) && /^(?:\p{Lu}{2,5}|\p{Lu}\p{Ll}{1,2}\.?)$/u.test(value) && !common.test(value)
+        && !cell.querySelector("abbr[title]") && !cell.matches("[abbr],[aria-label],[title]");
+    });
+    const distinct = [...new Set(short.map(shown))];
+    if (distinct.length >= 3) emit("sr-abbreviation", short, `Header cells use short forms with no expansion: ${distinct.slice(0, 8).join(", ")}.`);
+  }
+  const unexplained = all("abbr:not([title]),acronym:not([title])").filter((element) => exposed(element) && shown(element).length > 1
+    && !new RegExp(`\\(\\s*${shown(element).replace(/[^\p{L}\p{N} ]/gu, "\\$&")}\\s*\\)`, "u").test(document.body.innerText)
+    && !/^\s*\(/.test(element.nextSibling?.textContent ?? ""));
+  if (unexplained.length) emit("sr-abbreviation", unexplained, `${[...new Set(unexplained.map(shown))].slice(0, 8).join(", ")} is marked as an abbreviation, but has no expansion.`);
+  const visualHeadings = textElements.filter((element) => {
+    if (element.closest(`${headings},${controls},label,legend,th,caption,[role=columnheader],[role=img]`) || element.querySelector(controls)) return false;
+    if (unmarkedTables.some((table) => table.contains(element))) return false;
+    const style = getComputedStyle(element);
+    const size = parseFloat(style.fontSize);
+    const value = shown(element);
+    return value.length > 2 && value.length <= 80 && !/[.,:;]$/.test(value) && /\p{L}/u.test(value)
+      && ((size >= bodySize && [...element.classList].some((token) => /(?:^|[-_])(?:heading|title)$/i.test(token)))
+        || size >= bodySize * 1.2 || (size >= bodySize * 1.1 && Number(style.fontWeight) >= 600));
+  });
+  for (const element of visualHeadings.slice(0, 15)) {
+    emit("sr-visual-heading", element, `${quote(shown(element))} is ${getComputedStyle(element).fontSize} against ${bodySize}px body text, but is not a heading.`);
+  }
+  const repeatedHeadings = [...groupBy(all(headings).filter((element) => exposed(element) && nameOf(element)),
+    (element) => `${element.localName} ${nameOf(element)}`).values()].filter((group) => group.length > 1);
+  if (repeatedHeadings.length) {
+    emit("sr-repeated-heading", repeatedHeadings.flat(), `Repeated headings: ${repeatedHeadings.slice(0, 8).map((group) => `${quote(nameOf(group[0]))} (${group.length} times)`).join(", ")}.`);
+  }
+  for (const heading of all(headings).filter((element) => exposed(element) && onScreen(element))) {
+    if (nameOf(heading).length > 120) emit("sr-long-heading", heading, `The heading is ${nameOf(heading).length} characters long: ${quote(nameOf(heading))}.`);
+    const visible = shown(heading);
+    if (heading.matches("[aria-label],[aria-labelledby]") && visible && nameOf(heading) && !squash(nameOf(heading)).includes(squash(visible))) {
+      emit("sr-heading-name", heading, `Visible heading ${quote(visible)} is announced as ${quote(nameOf(heading))}.`);
+    }
+  }
+  const bullets = textElements.filter((element) => /^\s*[•◦▪‣·]/.test(element.textContent) && !element.closest("li,[role=listitem]"));
+  for (const [parent, group] of groupBy(bullets, (element) => element.parentElement)) {
+    if (group.length > 1) emit("sr-visual-list", parent, `${group.length} adjacent items start with a typed bullet.`);
+  }
+
+  // Lines separated by br that each start with the same typed marker.
+  for (const parent of new Set(all("br").map((element) => element.parentElement))) {
+    if (!exposed(parent) || !onScreen(parent) || parent.closest("pre,code,address,[role=list],li")) continue;
+    const lines = [...parent.childNodes].filter((child) => child.nodeType === Node.TEXT_NODE && clean(child.data)).map((child) => clean(child.data));
+    const marked = lines.filter((line) => /^[*\-–—•·>]\s+\S/.test(line));
+    if (marked.length > 2 && new Set(marked.map((line) => line[0])).size === 1) emit("sr-visual-list", parent, `${marked.length} lines start with a typed ${quote(marked[0][0])}.`);
+  }
+
+  // Frequent short words identify a language once there is a sentence or two to read.
+  const frequent = Object.entries({
+    en: "the and of to is that with for this was are you your have from not be",
+    es: "el los las una por para con que está esta como pero sus del más",
+    fr: "le les des une est pour dans que qui sur avec vous nous pas du aux cette",
+    de: "der die das und ist nicht ein eine mit für auf den von zu sie",
+    it: "il di che è per una con non sono della gli alla nel questo",
+    pt: "os uma para com não que você dos das em ao mais são seu",
+    nl: "het een van en is dat niet met voor zijn op aan ook deze",
+  }).map(([language, list]) => [language, new Set(list.split(" "))]);
+  const languageOf = (value, least) => {
+    const tokens = value.toLowerCase().match(/\p{L}+/gu) ?? [];
+    if (tokens.length < least) return null;
+    const [[best, score], [, second]] = frequent.map(([language, list]) => [language, tokens.filter((token) => list.has(token)).length]).sort((a, b) => b[1] - a[1]);
+    return score >= 3 && score >= tokens.length * 0.12 && score >= second * 2 ? best : null;
+  };
+  const primary = (value) => (value ?? "").toLowerCase().split("-")[0];
+  const pageLanguage = primary(document.documentElement.lang);
+  const spoken = languageOf(textElements.filter((element) => primary(element.closest("[lang]")?.lang) === pageLanguage).map((element) =>
+    [...element.childNodes].filter((child) => child.nodeType === Node.TEXT_NODE).map((child) => child.data).join(" ")).join(" "), 20);
+  const wrongPage = window === window.top && pageLanguage && spoken && spoken !== pageLanguage;
+  if (wrongPage) emit("sr-language-page", document.documentElement, `The page declares lang=${quote(pageLanguage)}, but most of its text looks like ${quote(spoken)}.`, { computed: null });
+
+  const scripts = { ja: /[\p{Script=Hiragana}\p{Script=Katakana}]{2}/u, zh: /\p{Script=Han}{2}/u, ko: /\p{Script=Hangul}{2}/u, ar: /\p{Script=Arabic}{3}/u,
+    ru: /\p{Script=Cyrillic}{3}/u, hi: /\p{Script=Devanagari}{2}/u, he: /\p{Script=Hebrew}{3}/u, th: /\p{Script=Thai}{3}/u, el: /\p{Script=Greek}{3}/u };
+  const latin = /^(?:en|fr|de|es|it|pt|nl|sv|da|fi|pl)(?:-|$)/i;
+  for (const element of textElements) {
+    const own = [...element.childNodes].filter((child) => child.nodeType === Node.TEXT_NODE).map((child) => child.data).join(" ");
+    const script = Object.keys(scripts).find((key) => scripts[key].test(own));
+    const declared = element.closest("[lang]")?.lang ?? "";
+    if (script && latin.test(declared)) emit("sr-language-part", element, `${quote(clean(own))} inherits lang=${quote(declared)}.`);
+    const passage = !script && !wrongPage ? languageOf(own, 8) : null;
+    if (passage && passage !== primary(declared) && (declared || (spoken && spoken !== passage))) {
+      emit("sr-language-part", element, `${quote(clean(own))} looks like ${quote(passage)}, but ${declared ? `is marked as ${quote(declared)}` : "has no language"}.`);
+    }
+  }
+  if (window === window.top && /^(?:react app|vite \+ \w+|vite app|document|untitled(?: document)?|home|index|localhost\S*|new tab|create next app|title|page title|\[.*\]|.*insert title.*)$/i.test(clean(document.title))) {
+    emit("sr-default-title", document.documentElement, `The page title is ${quote(clean(document.title))}.`, { computed: null });
+  }
+
+  const recorder = window.__speechRecorder;
+  const statusWords = /\b(?:error|invalid|incorrect|failed|failure|unable|required|success(?:ful(?:ly)?)?|saved|saving|loading|updated?|uploaded|uploading|copied|deleted|removed|added|sent|submitted|connected|disconnected|joined|left|no results|\d+ results?|please (?:enter|try|wait))\b/i;
+  const reported = [];
+  for (const element of recorder?.changes() ?? []) {
+    if (reported.some((parent) => parent.contains(element))) continue;
+    const value = shown(element);
+    if (!value || value.length > 200 || !statusWords.test(value) || !onScreen(element)) continue;
+    if (element.contains(document.activeElement) || element.closest(`${controls},${dialogs}`) || element.matches(headings)) continue;
+    const region = element.closest("[aria-live]:not([aria-live=off]),[role=status],[role=alert],[role=log]")
+      ?? element.querySelector("[aria-live]:not([aria-live=off]),[role=status],[role=alert],[role=log]");
+    if (!region) emit("sr-silent-status", element, `${quote(value)} appeared after the action with no live region, and focus did not move to it.`);
+    else if (!recorder.existed(region) && region.getAttribute("role") !== "alert") {
+      emit("sr-late-live-region", region, `The live region and ${quote(value)} were added together.`);
+    } else continue;
+    reported.push(element);
+  }
+  // Whether text matches a picture or a frame is for a person. List the pairs so that it is quick to check.
+  const inventory = [
+    ...all("img,[role=img],input[type=image]").filter((element) => exposed(element) && onScreen(element)
+      && element.offsetWidth >= 40 && element.offsetHeight >= 20 && (nameOf(element) || !(element.closest(controls) && nameOf(element.closest(controls)))))
+      .map((element) => ({ kind: "image", text: nameOf(element) || "(empty, so not announced)", target: window.axe.utils.getSelector(element) })),
+    ...all("iframe[title]").filter((element) => exposed(element) && onScreen(element))
+      .map((element) => ({ kind: "frame", text: nameOf(element), target: window.axe.utils.getSelector(element) })),
+  ].slice(0, 60);
+  window.axe.teardown();
+  return { found: findings, inventory };
+}
+
+// Apps keep rendering after the load event. Resolves once the DOM is quiet, or false at the limit.
+export function waitForQuietDom(page, { quiet = 750, limit = 8000 } = {}) {
+  return page.evaluate(([quietMs, limitMs]) => new Promise((resolve) => {
+    let timer;
+    const finish = (settled) => {
+      observer.disconnect();
+      clearTimeout(timer);
+      clearTimeout(deadline);
+      resolve(settled);
+    };
+    const restart = () => {
+      clearTimeout(timer);
+      timer = setTimeout(finish, quietMs, true);
+    };
+    const observer = new MutationObserver(restart);
+    const deadline = setTimeout(finish, limitMs, false);
+    observer.observe(document, { childList: true, characterData: true, subtree: true });
+    restart();
+  }), [quiet, limit]);
+}
+
+export const watchStatusMessages = (page) => page.addInitScript(installRecorder);
+export const startStatusRecording = (page) => page.evaluate(() => window.__speechRecorder?.start());
+
+// Returns findings plus any frame that could not be inspected, so gaps stay visible.
+export async function scanSpeech(page) {
+  const findings = [];
+  const skipped = [];
+  const inventory = [];
+  let failed = false;
+  for (const frame of page.frames()) {
+    try {
+      if (!await frame.evaluate(() => Boolean(window.axe?.commons))) await frame.evaluate(axe.source);
+      const { found, inventory: listed } = await frame.evaluate(collect);
+      inventory.push(...listed);
+      for (const { rule, result, ...finding } of found) {
+        findings.push({ ...finding, rule, result: result ?? speechRules[rule].result, frame });
+      }
+    } catch (error) {
+      skipped.push(error.message.split("\n")[0]);
+      failed ||= frame === page.mainFrame();
+    }
+  }
+  return { findings, skipped, failed, inventory };
+}

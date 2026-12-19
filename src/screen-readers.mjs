@@ -42,14 +42,32 @@ async function currentVoiceOverPhrase() {
   }
 }
 
+// VoiceOver answers "missing value" for an item without a text or a position.
+export function parseCursor(raw) {
+  const [text = "", bounds = "", phrase = "", app = ""] = raw.split("\u001f").map((part) => part.replace(/\bmissing value\b,?/g, "").replace(/^[\s,]+/, "").trim());
+  const numbers = bounds.split(",").map((part) => (part.trim() ? Number(part) : NaN));
+  const [left, top, right, bottom] = numbers;
+  return { text: text || phrase, phrase, app: app.split(":").filter(Boolean).at(-1)?.replace(/\.app$/, "") ?? "", box: numbers.length === 4 && numbers.every(Number.isFinite) ? { left, top, right, bottom } : null };
+}
+
+async function cursorScript(body) {
+  const { stdout } = await exec("/usr/bin/osascript", ["-e", `with timeout of 5 seconds
+tell application "VoiceOver"
+${body}
+end tell
+end timeout`], { timeout: 7000 });
+  return stdout.replace(/\n$/, "");
+}
+
 function appleScriptVoiceOver() {
   let ownedPids = new Set();
   let previousPhrase = "";
   let phrases = [];
-  let awaitingFirstPhrase = false;
+  let equalSamplesBeforeChange = 0;
   return {
     name: "voiceover",
     driver: "AppleScript",
+    captureKind: "last-phrase samples",
     async start() {
       const wasRunning = (await runningVoiceOver()).size > 0;
       if (!wasRunning) await exec("/usr/bin/open", ["-a", voiceOverApp], { timeout: 5000 });
@@ -76,22 +94,52 @@ function appleScriptVoiceOver() {
       for (const pid of ownedPids) {
         if (running.has(pid)) await exec("/bin/kill", ["-TERM", pid], { timeout: 2000 });
       }
+      // A session that starts while VoiceOver is still closing would attach to the dying process.
+      const deadline = Date.now() + 15000;
+      while (ownedPids.size && Date.now() < deadline && [...await runningVoiceOver()].some((pid) => ownedPids.has(pid))) await delay(150);
       ownedPids = new Set();
     },
     async clearSpokenPhraseLog() {
       previousPhrase = await currentVoiceOverPhrase();
       phrases = [];
-      awaitingFirstPhrase = true;
+      equalSamplesBeforeChange = 0;
     },
     async spokenPhraseLog() {
       const phrase = await currentVoiceOverPhrase();
       if (phrase && phrase !== previousPhrase) {
         phrases.push(phrase);
-        awaitingFirstPhrase = false;
+        previousPhrase = phrase;
+      } else if (!phrases.length && phrase) {
+        equalSamplesBeforeChange++;
       }
-      // The old phrase can remain readable while the application changes focus.
-      if (!awaitingFirstPhrase) previousPhrase = phrase;
       return [...phrases];
+    },
+    // Moves the VoiceOver cursor itself, as a person reading the page does. Keyboard focus may stay behind.
+    async cursorNext() {
+      await cursorScript("tell vo cursor to move right");
+    },
+    async cursorItem() {
+      return parseCursor(await cursorScript(`set theText to ""
+set theBounds to ""
+set thePhrase to ""
+set theApp to ""
+try
+set theApp to (path to frontmost application) as text
+end try
+try
+set theText to text under cursor of vo cursor
+end try
+try
+set theBox to bounds of vo cursor
+set theBounds to (item 1 of theBox as text) & "," & (item 2 of theBox as text) & "," & (item 3 of theBox as text) & "," & (item 4 of theBox as text)
+end try
+try
+set thePhrase to content of last phrase
+end try
+return theText & (character id 31) & theBounds & (character id 31) & thePhrase & (character id 31) & theApp`));
+    },
+    captureDiagnostics() {
+      return { mode: "last-phrase sampling", unchangedSamplesBeforeFirstChange: equalSamplesBeforeChange };
     },
     async press(page, key) {
       // Browser key events move native accessibility focus without mutating the DOM.
@@ -110,10 +158,16 @@ export async function createReader(platform, macDriver) {
   return {
     name: platform === "darwin" ? "voiceover" : "nvda",
     driver: "Guidepup",
+    captureKind: platform === "win32" ? "event batches" : "last-phrase samples",
     start: () => reader.start(),
     stop: () => reader.stop(),
     clearSpokenPhraseLog: () => reader.clearSpokenPhraseLog(),
-    spokenPhraseLog: () => reader.spokenPhraseLog(),
+    async spokenPhraseLog() {
+      // Guidepup aggregates all phrases for one action with a period separator.
+      // Treat each part independently rather than matching across that join.
+      return (await reader.spokenPhraseLog()).flatMap((entry) => entry.split(/\.\s+/u)).filter(Boolean);
+    },
+    virtual: (command) => reader[command]({ capture: true }),
     press: (_page, key, capture) => reader.press(key, { capture }),
   };
 }

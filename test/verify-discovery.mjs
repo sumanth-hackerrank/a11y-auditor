@@ -16,4 +16,6 @@ assert.match(finding.rule.url, /dequeuniversity\.com/);
 const step = run.navigation.find(({ number }) => number === finding.step);
 assert.ok(step?.screenshot);
 await access(join(dirname(output), step.screenshot));
+const stops = run.navigation.filter(({ key }) => key === "Tab");
+assert.ok(stops.length && stops.every(({ elementScreenshot }) => elementScreenshot), "Each Tab stop has an element screenshot");
 console.log("Verified discovery, its real Deque link, and screenshot evidence for the seeded unnamed button.");

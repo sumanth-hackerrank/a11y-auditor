@@ -1,6 +1,6 @@
 # Deque accessibility auditor
 
-Run one keyboard journey against Deque checkpoints **2.4.3.a Focus Order**, **4.1.2.a Name, Role, Value**, and **4.1.3.a Status Messages**. The same plan runs with real VoiceOver on macOS and NVDA on Windows. Each run creates an HTML timeline, JSON evidence, and an Excel violation workbook. Failing steps have viewport screenshots when the browser is available.
+Run one keyboard journey against Deque checkpoints **2.4.3.a Focus Order**, **4.1.2.a Name, Role, Value**, and **4.1.3.a Status Messages**. The same plan runs with real VoiceOver on macOS and NVDA on Windows. Each run creates an HTML timeline, JSON evidence, and an Excel violation workbook. Each step shows its element with a green border for a pass and a red border for a failure. Failing steps also have a viewport screenshot.
 
 ## Quick start
 
@@ -25,5 +25,8 @@ Open `results/suite/index.html`. For an example failure with a screenshot and an
 5. [Read and export HTML, Excel, and JSON reports](docs/05-reports-and-exports.md)
 6. [Run in CI and troubleshoot](docs/06-ci-and-troubleshooting.md)
 7. [Discover additional violations on a site](docs/07-discovery.md)
+8. [Understand evidence and scope](docs/08-audit-evidence.md)
+
+The [testing guides](docs/guides/README.md) explain what to test, how to test it, and how to fix it. They include the [architecture](docs/guides/architecture.md).
 
 The project tests explicit expectations for the three checkpoints and the states the plan reaches. A full accessibility audit also requires coverage of other states and checkpoints and human judgment where applicable.

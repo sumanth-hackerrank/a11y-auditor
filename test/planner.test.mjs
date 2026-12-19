@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MockLanguageModelV3 } from "ai/test";
-import { draftPlan } from "../src/planner.mjs";
+import { approveDraft, draftPlan } from "../src/planner.mjs";
 
 const catalog = { refresh: { selector: "#refresh", purpose: "Refresh button" } };
 const description = "Press Tab and expect focus on the Refresh button. It should announce Refresh, button.";
@@ -28,6 +28,9 @@ test("the AI SDK validates the structured response and the planner resolves know
   const plan = await draftPlan({ model, description, catalog });
   assert.deepEqual(plan.steps, [{ key: "Tab", focus: "#refresh", control: { name: ["Refresh"], role: ["button"] } }]);
   assert.doesNotMatch(JSON.stringify(model.doGenerateCalls), /#refresh/);
+  assert.ok(plan.draft);
+  assert.throws(() => approveDraft(plan, "Different QA instructions"), /does not match/);
+  assert.equal(approveDraft(plan, description).draft, undefined);
 });
 
 test("an invented catalog target cannot become an executable test", async () => {

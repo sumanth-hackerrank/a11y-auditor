@@ -18,7 +18,11 @@ try {
   }
   const entries = await Promise.all(positionals.map(async (source) => {
     const run = await readJson(source);
-    if (run.schemaVersion !== 1 && !Array.isArray(run.checks)) throw new Error(`Expected individual audit evidence in ${source}.`);
+    if (!Array.isArray(run.checks)) throw new Error(`Expected individual audit evidence in ${source}.`);
+    if (run.result === "pass" && run.schemaVersion !== 2) {
+      run.result = "incomplete";
+      run.coverage = "This historical pass predates required-checkpoint and evidence validation. Rerun it before using the result for sign-off.";
+    }
     return { run, source };
   }));
   const output = values.output ?? `results/export.${values.format}`;

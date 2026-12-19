@@ -1,0 +1,45 @@
+# Architecture
+
+```mermaid
+flowchart TD
+  url[Website URL] --> discover[discover: scans without sound]
+  url --> order[reading-order: reads the page aloud]
+  case[Test case file: expected focus and speech] --> audit[audit and suite: check expected steps]
+  discover --> browser[Playwright with Chromium]
+  order --> browser
+  audit --> browser
+  browser --> silent
+  browser --> speech
+  subgraph silent[Silent checks]
+    axe[axe-core]
+    rules[Custom screen reader rules]
+    keyboard[Keyboard pass]
+    interact[Interaction check, opt-in]
+  end
+  subgraph speech[Real screen readers]
+    voiceover[VoiceOver through AppleScript]
+    nvda[NVDA through Guidepup, not tested yet]
+  end
+  silent --> findings[Findings and screenshots]
+  speech --> findings
+  findings --> html[HTML]
+  findings --> excel[Excel]
+  findings --> json[JSON]
+  findings --> zip[ZIP with images]
+```
+
+| Part | Uses | Files |
+| --- | --- | --- |
+| Browser control | Playwright. Chromium by default, Firefox and WebKit as options | `src/discover.mjs`, `src/audit.mjs` |
+| Standard rules | axe-core | `src/discover.mjs` |
+| Screen reader rules | JavaScript in the page, with axe-core's name and role calculation | `src/speech-scan.mjs`, `src/speech-rules.mjs` |
+| Keyboard pass | Playwright key presses and screenshots | `src/keyboard.mjs` |
+| Menus, dialogs, forms | Playwright, with outgoing changes blocked | `src/interact.mjs` |
+| VoiceOver | macOS AppleScript | `src/screen-readers.mjs`, `src/reading-order.mjs` |
+| NVDA | Guidepup on Windows | `src/screen-readers.mjs` |
+| Cookies and permissions | Playwright, with a simulated camera and microphone in Chromium | `src/consent.mjs` |
+| Screenshots | Playwright and a small PNG writer for the borders | `src/capture.mjs`, `src/png.mjs` |
+| Reports | HTML, `xlsx-populate` for Excel, `jszip` for ZIP | `src/reporting.mjs`, `src/violations.mjs`, `src/bundle.mjs` |
+| Test case drafts | AI SDK, optional. A person must review each draft | `src/plan.mjs`, `src/planner.mjs` |
+
+Scripts decide the results. No AI judges a page while a test runs.

@@ -3,39 +3,70 @@ import { z } from "zod";
 export const checkpoints = {
   focus: { id: "2.4.3.a", title: "Focus Order", description: "Keyboard focus follows an order that preserves meaning and operation.", help: "Keep tab order logical and move focus to the appropriate target after an interaction.", url: "https://media.dequeuniversity.com/public/en/docs/deque_web_accessibility_checklist.pdf#page=13", severity: "Serious", tags: ["wcag2a", "wcag243", "keyboard"] },
   control: { id: "4.1.2.a", title: "Name, Role, Value", description: "Assistive technology can determine the control's name, role, state, and value.", help: "Use native semantics and supply the correct programmatic label, state, and value.", url: "https://media.dequeuniversity.com/public/en/docs/deque_web_accessibility_checklist.pdf#page=33", severity: "Serious", tags: ["wcag2a", "wcag412", "screen-reader"] },
+  keyboard: { id: "2.1.1.a", title: "Keyboard", description: "Tested functionality can be operated with the keyboard.", help: "Provide an equivalent keyboard interaction.", url: "https://media.dequeuniversity.com/public/en/docs/deque_web_accessibility_checklist.pdf#page=24", severity: "Serious", tags: ["wcag211", "keyboard"] },
+  visibleFocus: { id: "2.4.7.a", title: "Visible Focus", description: "Tested keyboard focus has its specified visible indicator.", help: "Make the keyboard focus indicator visible.", url: "https://media.dequeuniversity.com/public/en/docs/deque_web_accessibility_checklist.pdf#page=24", severity: "Serious", tags: ["wcag247", "keyboard"] },
+  noTrap: { id: "2.1.2.a", title: "No Keyboard Trap", description: "The tested keyboard exit moves focus out of the component.", help: "Provide a keyboard way to leave the component.", url: "https://media.dequeuniversity.com/public/en/docs/deque_web_accessibility_checklist.pdf#page=24", severity: "Serious", tags: ["wcag212", "keyboard"] },
+  error: { id: "3.3.1.b", title: "Error Identification", description: "The tested input error is visible and associated with its field.", help: "Identify the field with an error and associate a useful correction message.", url: "https://media.dequeuniversity.com/public/en/docs/deque_web_accessibility_checklist.pdf", severity: "Serious", tags: ["wcag331"] },
+  virtual: { id: "virtual-navigation", title: "Screen Reader Navigation", description: "The tested screen-reader navigation command announces the intended item.", help: "Expose headings and landmarks with meaningful names.", url: "https://www.guidepup.dev/docs/screen-reader-testing/testing-navigation", severity: "Moderate", tags: ["screen-reader"] },
   status: { id: "4.1.3.a", title: "Status Messages", description: "Assistive technology can announce a status message without moving keyboard focus to it.", help: "Expose status changes with an appropriate live region or status role.", url: "https://dequeuniversity.com/resources/wcag2.1/4.1.3-status-changes", severity: "Moderate", tags: ["wcag21aa", "wcag413", "screen-reader"] },
 };
 
 const text = z.string().trim().min(1);
+export const target = z.union([text, z.strictObject({ selector: text, frames: z.array(text).min(1).max(6) })]);
 const phrases = z.array(text).min(1);
 export const keys = ["Tab", "Shift+Tab", "Enter", "Space", "Escape", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"];
 export const impactLevels = ["Critical", "Serious", "Moderate", "Minor"];
+export const defaultCoverage = [checkpoints.focus.id, checkpoints.control.id, checkpoints.status.id];
+const checkpointIds = z.enum(Object.values(checkpoints).map(({ id }) => id));
+const semantics = z.strictObject({
+  role: z.enum(["button", "checkbox", "combobox", "heading", "link", "listbox", "menuitem", "option", "radio", "slider", "spinbutton", "switch", "tab", "textbox"]),
+  name: text,
+  checked: z.boolean().optional(),
+  disabled: z.boolean().optional(),
+  pressed: z.boolean().optional(),
+  expanded: z.boolean().optional(),
+  selected: z.boolean().optional(),
+  value: z.union([z.string(), z.number()]).optional(),
+});
 const control = z.strictObject({
   name: phrases.optional(),
   role: phrases.optional(),
   state: phrases.optional(),
   value: phrases.optional(),
   reject: phrases.optional(),
+  semantics: semantics.optional(),
 }).refine(({ name, role, state, value }) => name || role || state || value, {
   message: "A control check needs a name, role, state, or value expectation.",
 });
 
-const step = z.strictObject({
+const keyboardStep = z.strictObject({
   key: z.enum(keys),
-  focus: text.optional(),
+  focus: target.optional(),
+  preFocus: target.optional(),
   control: control.optional(),
-  status: z.strictObject({ selector: text, message: text }).optional(),
-}).refine(({ focus, control, status }) => focus || control || status, {
-  message: "A step needs a focus, control, or status check.",
+  status: z.strictObject({ selector: target, message: text, live: z.enum(["polite", "assertive"]).optional() }).optional(),
+  keyboard: z.strictObject({ selector: target, text: text.optional() }).optional(),
+  visibleFocus: z.strictObject({ minOutlineWidth: z.number().positive().max(20) }).optional(),
+  noTrap: z.strictObject({ within: target }).optional(),
+  error: z.strictObject({ field: target, message: target, text }).optional(),
+}).refine(({ focus, status, keyboard, noTrap, error }) => focus || status || keyboard || noTrap || error, {
+  message: "A step needs a post-action check.",
+}).refine(({ focus, control, visibleFocus, noTrap }) => !(control || visibleFocus || noTrap) || focus, {
+  message: "Control, visible-focus, and keyboard-exit checks require a focus target.",
 }).refine(({ control, status }) => !(control && status), {
   message: "Use separate steps for control speech and status speech.",
+});
+const virtualStep = z.strictObject({
+  virtual: z.strictObject({ command: z.enum(["nextHeading", "nextLandmark", "next", "previous"]), phrase: text }),
 });
 
 export const planSchema = z.strictObject({
   name: text,
   tags: z.array(text).optional(),
-  impact: z.partialRecord(z.enum(Object.values(checkpoints).map(({ id }) => id)), z.enum(impactLevels)).optional(),
-  steps: z.array(step).min(1).max(100),
+  draft: z.strictObject({ sourceSha256: z.string().regex(/^[0-9a-f]{64}$/) }).optional(),
+  required: z.array(checkpointIds).min(1).optional(),
+  impact: z.partialRecord(checkpointIds, z.enum(impactLevels)).optional(),
+  steps: z.array(z.union([keyboardStep, virtualStep])).min(1).max(100),
 });
 
 function words(text) {
@@ -44,13 +75,13 @@ function words(text) {
 
 export function containsPhrase(utterances, phrase) {
   const expected = words(phrase).trim();
-  return Boolean(expected) && words(utterances.join(" ")).includes(` ${expected} `);
+  return Boolean(expected) && utterances.some((utterance) => words(utterance).includes(` ${expected} `));
 }
 
-export function matchesControlSpeech(utterances, { reject = [], ...expected }) {
-  return Object.values(expected).every((alternatives) =>
-    alternatives.some((phrase) => containsPhrase(utterances, phrase)),
-  ) && reject.every((phrase) => !containsPhrase(utterances, phrase));
+export function matchesControlSpeech(utterances, { reject = [], semantics: _semantics, ...expected }) {
+  return utterances.some((utterance) => Object.values(expected).every((alternatives) =>
+    alternatives.some((phrase) => containsPhrase([utterance], phrase)),
+  ) && reject.every((phrase) => !containsPhrase([utterance], phrase)));
 }
 
 export function summarize(checks) {
@@ -59,7 +90,16 @@ export function summarize(checks) {
     let result = "not-tested";
     if (results.some((check) => check.result === "fail")) result = "fail";
     else if (results.some((check) => check.result === "blocked")) result = "blocked";
+    else if (results.some((check) => check.result === "inconclusive")) result = "inconclusive";
     else if (results.length > 0) result = "pass";
     return { id, title, result, checks: results.length };
   });
+}
+
+export function auditResult({ errors, checkpoints }, required, browserOnly) {
+  if (errors.length) return "runner-error";
+  if (checkpoints.some(({ result }) => result === "fail")) return "fail";
+  if (browserOnly) return "browser-only";
+  return required.every((id) => checkpoints.some((check) => check.id === id && check.result === "pass"))
+    ? "pass" : "incomplete";
 }

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Screen reader scan fixture</title>
+  <style>
+    body { font: 16px/1.5 sans-serif }
+    .pointer { cursor: pointer }
+    .big { font-size: 20px }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap }
+  </style>
+</head>
+<body>
+  <main id="main"></main>
+  <template id="bad">
+    <h1>Interview</h1>
+    <button id="label" aria-label="Proceed">Submit code</button>
+    <button id="stutter"><img alt="Run" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="> Run tests</button>
+    <button id="symbol"><img alt="..." src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></button>
+    <h2 id="long">This interview lasts one hour and covers two coding questions, a short discussion of your solution, and time for your own questions at the end.</h2>
+    <h3 id="twin">Question</h3><p>Reverse a list.</p><h3>Question</h3><p>Sort a list.</p>
+    <img id="file" alt="diagram_v2.png" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="20" height="20">
+    <p>Progress <svg id="icon" width="16" height="16"><path d="M0 0h16v16z"/></svg></p>
+    <div id="click" class="pointer">Open chat</div>
+    <button id="toggle" class="selected">Dark theme</button>
+    <button id="menu" aria-haspopup="menu">Language</button>
+    <div id="tabs" role="tablist"><button role="tab">Code</button><button role="tab">Notes</button></div>
+    <p id="hidden" aria-hidden="true">Ten minutes remaining</p>
+    <button class="remove">Delete</button><button class="remove">Delete</button>
+    <p><a id="vague" href="#a">Read more</a></p>
+    <div>Was the audio clear?<label><input type="radio" name="audio"> Yes</label><label><input type="radio" name="audio"> No</label></div>
+    <table><tr><th>Layout</th></tr><tr><td>
+      <table id="table"><tr><td><b>Test case</b></td><td><b>Result</b></td></tr><tr><td>Sample 1</td><td>12 ms</td></tr></table>
+    </td></tr></table>
+    <div id="heading" class="big">Feedback</div>
+    <h2 id="renamed" aria-label="Section 1">Instructions</h2>
+    <div id="bullets"><div>• Camera</div><div>• Microphone</div></div>
+    <p id="foreign">面接を開始します</p>
+    <label>Work email * <input id="required"></label>
+    <label>Phone <input id="invalid" aria-invalid="true"></label>
+    <button id="save">Save notes</button><p id="result"></p>
+    <div id="dialog" role="dialog" aria-label="Settings">Settings panel</div>
+  </template>
+  <template id="good">
+    <h1>Interview</h1>
+    <button aria-label="Submit code for review">Submit code</button>
+    <button><img alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="> Run tests</button>
+    <p>Progress <svg aria-hidden="true" width="16" height="16"><path d="M0 0h16v16z"/></svg></p>
+    <button aria-label="Choose a date">...</button><button>👍</button>
+    <h3>Question 1</h3><p>Reverse a list.</p><h3>Question 2</h3><p>Sort a list.</p>
+    <button class="pointer">Open chat</button>
+    <button class="selected" aria-pressed="true">Dark theme</button>
+    <button aria-haspopup="menu" aria-expanded="false">Language</button>
+    <div role="tablist"><button role="tab" aria-selected="true">Code</button><button role="tab" aria-selected="false">Notes</button></div>
+    <p><span aria-hidden="true">10:00</span><span class="sr-only">Time left 10:00</span></p>
+    <button aria-label="Delete question 1">Delete</button><button aria-label="Delete question 2">Delete</button>
+    <p><a href="#a">Interview guidelines</a></p>
+    <fieldset><legend>Was the audio clear?</legend><label><input type="radio" name="audio"> Yes</label><label><input type="radio" name="audio"> No</label></fieldset>
+    <table><tr><th>Test case</th><th>Result</th></tr><tr><td>Sample 1</td><td>12 ms</td></tr></table>
+    <h2 class="big">Feedback</h2>
+    <ul><li>Camera</li><li>Microphone</li></ul>
+    <p lang="ja">面接を開始します</p>
+    <label>Work email * <input required></label>
+    <label>Phone <input aria-invalid="true" aria-describedby="phone"></label><p id="phone">Enter a phone number.</p>
+    <button id="save">Save notes</button><p id="result" role="status"></p>
+  </template>
+  <script>
+    const kind = location.pathname.includes("good") || new URLSearchParams(location.search).has("good") ? "good" : "bad";
+    document.querySelector("#main").append(document.querySelector(`#${kind}`).content.cloneNode(true));
+    document.querySelector("#save").addEventListener("click", () => {
+      document.querySelector("#result").textContent = "Notes saved";
+    });
+  </script>
+</body>
+</html>

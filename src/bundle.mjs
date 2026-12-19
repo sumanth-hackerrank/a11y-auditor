@@ -1,0 +1,23 @@
+import JSZip from "jszip";
+import { readScreenshot } from "./screenshot.mjs";
+import { writeViolations } from "./violations.mjs";
+
+export async function evidenceBundle(entries) {
+  const zip = new JSZip();
+  const links = new Map();
+  for (const [index, { run, source }] of entries.entries()) {
+    for (const step of run.navigation ?? []) {
+      const image = step.screenshot ?? step.elementScreenshot;
+      if (!image || !Number.isSafeInteger(step.number)) continue;
+      const filename = `screenshots/run-${index + 1}-step-${step.number}.png`;
+      try {
+        zip.file(filename, await readScreenshot(source, image));
+        links.set(`${source}\0${step.number}`, filename);
+      } catch {
+        // The workbook omits any screenshot that could not be included.
+      }
+    }
+  }
+  zip.file("violations.xlsx", await writeViolations("violations.xlsx", entries, { buffer: true, links }));
+  return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+}

@@ -4,25 +4,82 @@
     {
       "key": "Tab",
       "focus": "#refresh",
-      "control": { "name": ["Refresh results"], "role": ["button"] }
+      "control": {
+        "name": [
+          "Refresh results"
+        ],
+        "role": [
+          "button"
+        ],
+        "semantics": {
+          "role": "button",
+          "name": "Refresh results"
+        }
+      }
     },
     {
       "key": "Enter",
       "focus": "#refresh",
-      "status": { "selector": "#update", "message": "Candidate results updated" }
+      "status": {
+        "selector": "#update",
+        "message": "Candidate results updated",
+        "live": "polite"
+      }
     },
     {
       "key": "Tab",
       "focus": "#shortlist",
-      "control": { "name": ["Shortlisted only"], "role": ["checkbox", "check box", "tickbox", "tick box"] }
+      "control": {
+        "name": [
+          "Shortlisted only"
+        ],
+        "role": [
+          "checkbox",
+          "check box",
+          "tickbox",
+          "tick box"
+        ],
+        "semantics": {
+          "role": "checkbox",
+          "name": "Shortlisted only"
+        }
+      }
     },
     {
       "key": "Space",
       "focus": "#shortlist",
-      "control": { "state": ["checked", "selected", "ticked"], "reject": ["not checked", "unchecked", "not selected", "unselected", "not ticked", "unticked"] }
+      "control": {
+        "state": [
+          "checked",
+          "selected",
+          "ticked"
+        ],
+        "reject": [
+          "not checked",
+          "unchecked",
+          "not selected",
+          "unselected",
+          "not ticked",
+          "unticked"
+        ],
+        "semantics": {
+          "role": "checkbox",
+          "name": "Shortlisted only",
+          "checked": true
+        }
+      }
     },
-    { "key": "Shift+Tab", "focus": "#refresh" },
-    { "key": "Tab", "focus": "#shortlist" },
-    { "key": "Tab", "focus": "#details" }
+    {
+      "key": "Shift+Tab",
+      "focus": "#refresh"
+    },
+    {
+      "key": "Tab",
+      "focus": "#shortlist"
+    },
+    {
+      "key": "Tab",
+      "focus": "#details"
+    }
   ]
 }

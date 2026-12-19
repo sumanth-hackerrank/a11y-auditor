@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Interaction check fixture</title>
+  <style>
+    body { font: 16px/1.5 sans-serif }
+    .panel { position: fixed; top: 150px; left: 300px; width: 400px; height: 200px; background: #fff; border: 1px solid }
+    .mask { position: fixed; inset: 0; background: #0008 }
+    .field { position: relative; width: 200px }
+    .field button { position: absolute; right: 2px; top: 2px }
+    [hidden] { display: none !important }
+  </style>
+</head>
+<body>
+  <template id="bad">
+    <ul>
+      <li><a class="menu" href="#">Practice</a><ul hidden><li><a href="/a">Easy</a></li><li><a href="/b">Hard</a></li></ul></li>
+      <li><a class="menu" href="#">Library</a><ul hidden><li><a href="/c">Arrays</a></li><li><a href="/d">Graphs</a></li></ul></li>
+    </ul>
+    <img id="rule" alt="horizontal line graphic" width="300" height="4" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
+    <table id="abbr"><tr><th>CS</th><th>Eng</th><th>Phy</th></tr><tr><td>1</td><td>2</td><td>3</td></tr></table>
+    <a id="help" href="/help">Shortcuts</a>
+    <div id="mask" class="mask" hidden></div>
+    <div id="dialog" class="panel" hidden><p>Keyboard shortcuts</p><button>x</button></div>
+    <form id="form" action="/submit" method="post"><div>Name: <input name="name"></div><div>Please enter your town <input name="town"></div><div id="error"></div><button id="go">Submit</button></form>
+  </template>
+  <template id="good">
+    <a href="#main">Skip to main content</a>
+    <ul>
+      <li><button class="menu" aria-expanded="false">Practice</button><ul hidden><li><a href="/a">Easy</a></li><li><a href="/b">Hard</a></li></ul></li>
+    </ul>
+    <main id="main">
+      <h1>Practice</h1>
+      <img alt="" width="300" height="4" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
+      <table><tr><th><abbr title="Computer Science">CS</abbr></th><th><abbr title="English">Eng</abbr></th><th><abbr title="Physics">Phy</abbr></th></tr><tr><td>1</td><td>2</td><td>3</td></tr></table>
+      <button id="help">Shortcuts</button>
+      <dialog id="dialog" aria-label="Keyboard shortcuts"><p>Keyboard shortcuts</p><button>Close</button></dialog>
+      <form id="form" action="/submit" method="post"><label>Name <input id="name" name="name"></label><div id="error" role="alert"></div><button id="go">Submit</button></form>
+    </main>
+  </template>
+  <button id="danger">Delete account</button>
+  <button id="ping">Refresh list</button>
+  <script>
+    const good = new URLSearchParams(location.search).has("good");
+    document.body.prepend(document.querySelector(good ? "#good" : "#bad").content.cloneNode(true));
+    const $ = (selector) => document.querySelector(selector);
+    for (const trigger of document.querySelectorAll(".menu")) {
+      const menu = trigger.nextElementSibling;
+      if (good) trigger.addEventListener("click", () => { menu.hidden = !menu.hidden; trigger.setAttribute("aria-expanded", String(!menu.hidden)); });
+      else {
+        trigger.addEventListener("focus", () => { menu.hidden = false; });
+        trigger.addEventListener("blur", () => { menu.hidden = true; });
+      }
+    }
+    $("#help").addEventListener("click", (event) => {
+      event.preventDefault();
+      if (good) $("#dialog").showModal();
+      else $("#mask").hidden = $("#dialog").hidden = false;
+    });
+    $("#go").addEventListener("click", (event) => {
+      if (new URLSearchParams(location.search).has("native")) return;
+      event.preventDefault();
+      $("#error").textContent = good ? "Name is required." : "Your form has errors. Please correct them.";
+    });
+    $("#danger").addEventListener("click", () => fetch("/danger", { method: "POST" }));
+    $("#ping").addEventListener("click", () => fetch("/ping", { method: "POST" }).catch(() => {}));
+  </script>
+</body>
+</html>

@@ -1,0 +1,411 @@
+// Page numbers refer to the axe Auditor Checkpoint Guidelines (October 2023).
+const understanding = (slug) => `https://www.w3.org/WAI/WCAG22/Understanding/${slug}`;
+
+// `at` says whether the guideline requires a screen reader for the checkpoint.
+export const speechCheckpoints = {
+  "1.1.1.a": { title: "Alternative Text (Active Images)", page: 6, slug: "non-text-content", at: "optional" },
+  "1.1.1.b": { title: "Alternative Text (Informative Images)", page: 9, slug: "non-text-content", at: "optional" },
+  "1.1.1.d": { title: "Alternative Text (Decorative Images)", page: 15, slug: "non-text-content", at: "optional" },
+  "1.1.1.e": { title: "Alternative Text (CSS Images)", page: 17, slug: "non-text-content", at: "optional" },
+  "1.1.1.f": { title: "Alternative Text (Input Type Images)", page: 18, slug: "non-text-content", at: "optional" },
+  "1.3.1.a": { title: "Semantics", page: 33, slug: "info-and-relationships", at: "required" },
+  "1.3.1.b": { title: "Data Tables", page: 35, slug: "info-and-relationships", at: "optional" },
+  "1.3.1.d": { title: "Group Related Form Elements", page: 39, slug: "info-and-relationships", at: "optional" },
+  "1.3.1.e": { title: "Headings", page: 41, slug: "info-and-relationships", at: "optional" },
+  "1.3.1.f": { title: "Lists", page: 44, slug: "info-and-relationships", at: "optional" },
+  "1.3.2.a": { title: "Reading Order", page: 46, slug: "meaningful-sequence", at: "required for dynamic content" },
+  "2.1.1.a": { title: "Keyboard Navigation", page: 82, slug: "keyboard", at: "optional" },
+  "2.1.1.b": { title: "Shortcut Keys", page: 85, slug: "keyboard", at: "optional" },
+  "2.1.2.a": { title: "Keyboard Trap", page: 86, slug: "no-keyboard-trap", at: "optional" },
+  "2.1.4.a": { title: "Character Key Shortcuts", page: 87, slug: "character-key-shortcuts", at: "optional" },
+  "2.4.1.a": { title: "Skip Navigation, Headings or Landmarks", page: 95, slug: "bypass-blocks", at: "optional" },
+  "2.4.2.a": { title: "Titles on Pages", page: 99, slug: "page-titled", at: "optional" },
+  "2.4.3.a": { title: "Focus Order", page: 101, slug: "focus-order", at: "optional" },
+  "2.4.4.a": { title: "Link Purpose (In Context)", page: 103, slug: "link-purpose-in-context", at: "optional" },
+  "2.4.6.a": { title: "Descriptive Headings", page: 107, slug: "headings-and-labels", at: "optional" },
+  "2.4.6.b": { title: "Descriptive Labels", page: 108, slug: "headings-and-labels", at: "optional" },
+  "2.4.7.a": { title: "Focus Visible", page: 110, slug: "focus-visible", at: "optional" },
+  "2.4.11": { title: "Focus Not Obscured (Minimum)", slug: "focus-not-obscured-minimum", extra: true, level: "AA, added in WCAG 2.2" },
+  "2.5.3.a": { title: "Label in Name", page: 115, slug: "label-in-name", at: "not applicable (compare name with visible text)" },
+  "3.1.1.a": { title: "Default Page Language", page: 119, slug: "language-of-page", at: "optional" },
+  "3.1.2.a": { title: "Language of Parts", page: 120, slug: "language-of-parts", at: "optional" },
+  "3.2.1.a": { title: "Context Changes (on Focus)", page: 121, slug: "on-focus", at: "optional" },
+  "3.3.1.b": { title: "Errors Identification", page: 126, slug: "error-identification", at: "optional" },
+  "3.3.2.b": { title: "Missing Instructions", page: 130, slug: "labels-or-instructions", at: "optional" },
+  "3.3.2.c": { title: "Required Form Fields", page: 132, slug: "labels-or-instructions", at: "optional" },
+  // Level AAA. Useful to report, but not part of the Deque checklist.
+  "3.1.4": { title: "Abbreviations", slug: "abbreviations", extra: true, level: "AAA" },
+  "4.1.2.a": { title: "Name, Role, Value", page: 143, slug: "name-role-value", at: "required" },
+  "4.1.2.b": { title: "Custom Controls", page: 145, slug: "name-role-value", at: "required" },
+  "4.1.3.a": { title: "Status Messages", page: 148, slug: "status-messages", at: "required" },
+};
+
+const axeCheckpoints = {
+  "1.1.1.b": ["image-alt", "svg-img-alt", "role-img-alt", "object-alt"],
+  "1.1.1.f": ["input-image-alt"],
+  "1.3.1.b": ["td-headers-attr", "th-has-data-cells", "scope-attr-valid", "td-has-header", "table-fake-caption", "empty-table-header"],
+  "1.3.1.e": ["heading-order", "empty-heading", "page-has-heading-one", "p-as-heading"],
+  "1.3.1.f": ["list", "listitem", "definition-list", "dlitem"],
+  "2.4.1.a": ["bypass", "region", "landmark-one-main", "skip-link"],
+  "2.4.2.a": ["document-title"],
+  "3.1.1.a": ["html-has-lang", "html-lang-valid", "html-xml-lang-mismatch"],
+  "3.1.2.a": ["valid-lang"],
+  "4.1.2.a": ["button-name", "link-name", "label", "select-name", "input-button-name", "frame-title", "aria-command-name",
+    "aria-input-field-name", "aria-toggle-field-name", "aria-hidden-focus", "nested-interactive", "summary-name"],
+  "4.1.2.b": ["aria-allowed-attr", "aria-required-attr", "aria-required-children", "aria-required-parent", "aria-roles",
+    "aria-valid-attr", "aria-valid-attr-value", "aria-dialog-name", "aria-tooltip-name", "aria-meter-name", "aria-progressbar-name"],
+};
+const byAxeRule = new Map(Object.entries(axeCheckpoints).flatMap(([id, rules]) => rules.map((rule) => [rule, id])));
+export const checkpointForAxeRule = (rule) => byAxeRule.get(rule);
+
+// result: "fail" is reserved for a contradiction the page proves by itself.
+export const speechRules = {
+  "sr-label-in-name": {
+    checkpoint: "2.5.3.a", result: "fail", severity: "Serious", help: "The accessible name must contain the visible label.",
+    fix: ["Remove the aria-label or aria-labelledby that replaces the visible text.", "If extra context is needed, start the name with the exact visible text and add the context after it."],
+    verify: ["Say \"click\" and the visible label in Voice Control or Dragon. The control is activated.", "A screen reader may still speak the label as a description, so speech alone does not prove a pass."],
+  },
+  "sr-symbol-name": {
+    checkpoint: "4.1.2.a", result: "fail", severity: "Serious", help: "The accessible name has no words.",
+    fix: ["Give the control a name that states its purpose, for example aria-label=\"Choose departure date\".", "If the name comes from an image, correct the alt text instead."],
+    verify: ["Focus the control. Its purpose is announced, not punctuation or only its role."],
+  },
+  "sr-decorative-alt": {
+    checkpoint: "1.1.1.d", result: "needs-review", severity: "Minor", help: "A decorative image is announced.",
+    fix: ["If the image only separates or decorates content, set alt=\"\", or draw it with CSS."],
+    verify: ["Read past the image with the virtual cursor. Nothing is announced."],
+  },
+  "sr-css-image": {
+    checkpoint: "1.1.1.e", result: "needs-review", severity: "Serious", help: "A background image may carry meaning.",
+    fix: ["Put the meaning in text, for example a visually hidden \"Warning:\" before the message.", "If the image only decorates the text, no change is needed."],
+    verify: ["Read the message. Its type, such as warning or error, is announced."],
+  },
+  "sr-css-text": {
+    checkpoint: "1.3.1.a", result: "needs-review", severity: "Moderate", help: "Text is added with CSS.",
+    fix: ["Move meaningful text from the ::before or ::after rule into the HTML.", "If the text is decorative, hide it with the alternative text syntax: content: \"text\" / \"\"."],
+    verify: ["Read the passage in NVDA and VoiceOver. Both announce the full sentence."],
+  },
+  "sr-vague-name": {
+    checkpoint: "2.4.6.b", result: "needs-review", severity: "Serious", help: "The control name does not say what it does.",
+    fix: ["Name the action, for example \"Submit application\" instead of \"Click\"."],
+    verify: ["Focus the control without looking at the page. Its purpose is clear."],
+  },
+  "sr-group-unnamed": {
+    checkpoint: "1.3.1.d", result: "advisory", severity: "Moderate", help: "A fieldset has no name.",
+    fix: ["Add a legend with the question or topic as the first child of the fieldset.", "If the fields do not need a group, remove the fieldset."],
+    verify: ["Press Tab into the group. Its name is announced with the first field."],
+  },
+  "sr-hint-not-linked": {
+    checkpoint: "3.3.2.b", result: "advisory", severity: "Moderate", help: "A hint is not linked to its field.",
+    fix: ["Give the hint an id and reference it from the field with aria-describedby."],
+    verify: ["Focus the field. The hint is announced after its name."],
+  },
+  "sr-language-page": {
+    checkpoint: "3.1.1.a", result: "needs-review", severity: "Serious", help: "The page text does not match the declared language.",
+    fix: ["Set the lang attribute of the html element to the main language of the text."],
+    verify: ["Read the page. The screen reader uses the pronunciation of that language."],
+  },
+  "sr-no-bypass": {
+    checkpoint: "2.4.1.a", result: "needs-review", severity: "Moderate", help: "There is no way to skip repeated content.",
+    fix: ["Wrap the main content in a main element and start it with a heading.", "Add a \"Skip to main content\" link as the first focusable element."],
+    verify: ["Press D or H in NVDA, or use the VoiceOver rotor. One command reaches the main content."],
+  },
+  "sr-link-as-button": {
+    checkpoint: "4.1.2.a", result: "advisory", severity: "Moderate", help: "A link with no destination is used as a button.",
+    fix: ["Use a button element for an action on the same page. Keep links for navigation."],
+    verify: ["Focus the control. It is announced as a button."],
+  },
+  "sr-abbreviation": {
+    checkpoint: "3.1.4", result: "advisory", severity: "Minor", help: "Table headers use unexplained abbreviations.",
+    fix: ["Write the full word, or use an abbr element with a title, or explain the short forms in text next to the table."],
+    verify: ["Read the header cells. Each one can be understood by ear."],
+  },
+  "sr-opened-silently": {
+    checkpoint: "4.1.2.a", result: "needs-review", severity: "Serious", help: "Content opens without its trigger exposing a state.",
+    fix: ["Set aria-expanded=\"false\" on the trigger and change it to \"true\" while the content is open.", "If the trigger does not navigate, use a button that opens on activation, not on focus."],
+    verify: ["Open and close the content. Expanded and collapsed are announced."],
+  },
+  "sr-dialog-role": {
+    checkpoint: "4.1.2.b", result: "fail", severity: "Serious", help: "A dialog opens without a dialog role.",
+    fix: ["Use a native dialog element with showModal(), or add role=\"dialog\" and aria-modal=\"true\".", "Name it with aria-labelledby that points to its heading."],
+    verify: ["Open the dialog. Its name and the word dialog are announced."],
+  },
+  "sr-dialog-focus": {
+    checkpoint: "2.4.3.a", result: "fail", severity: "Serious", help: "Focus does not move into an opened dialog.",
+    fix: ["Move focus to the dialog or its first control when it opens. showModal() does this.", "Keep focus inside while it is open, and return it to the trigger when it closes."],
+    verify: ["Open the dialog from the keyboard. The next announcement comes from inside it."],
+  },
+  "sr-form-message-silent": {
+    checkpoint: "4.1.3.a", result: "fail", severity: "Serious", help: "A form message is not announced.",
+    fix: ["Keep an empty role=\"alert\" container in the page and write the message into it.", "Or move focus to the first invalid field, or to an error summary."],
+    verify: ["Submit the empty form. The message is announced without searching for it."],
+  },
+  "sr-error-not-identified": {
+    checkpoint: "3.3.1.b", result: "needs-review", severity: "Serious", help: "The error does not say which field is wrong.",
+    fix: ["Name each field in error and say what is wrong, for example \"Email is required\".", "Set aria-invalid=\"true\" on the field and link the message with aria-describedby."],
+    verify: ["Submit the empty form. The announcement identifies a field and its problem."],
+  },
+  "sr-nested-title": {
+    checkpoint: "4.1.2.a", result: "needs-review", severity: "Serious", help: "The control is named only by a title inside it.",
+    fix: ["Move the name to the control itself with aria-label, or add visually hidden text inside it."],
+    verify: ["Focus the control. Its purpose is announced, not part of its address."],
+  },
+  "kb-not-reachable": {
+    checkpoint: "2.1.1.a", result: "fail", severity: "Critical", help: "A control cannot be reached with Tab.",
+    fix: ["Use a native button or link, or add tabindex=\"0\" with Enter and Space handling.", "Remove tabindex=\"-1\" unless arrow keys move focus to the control."],
+    verify: ["Press Tab from the address bar to the end of the page. Focus stops on the control and Enter activates it."],
+  },
+  "kb-no-key-handler": {
+    checkpoint: "2.1.1.a", result: "needs-review", severity: "Critical", help: "A custom control may ignore the keyboard.",
+    fix: ["Use a native button, which handles Enter and Space itself.", "Otherwise handle Enter and Space in a keydown listener."],
+    verify: ["Focus the control and press Enter, then Space. Both activate a button. Only Enter activates a link."],
+  },
+  "kb-hover-only": {
+    checkpoint: "2.1.1.a", result: "needs-review", severity: "Critical", help: "A control appears only on mouse hover.",
+    fix: ["Show the control when its row has focus, for example with :focus-within, and keep it in the Tab order."],
+    verify: ["Press Tab to the row. The control appears, takes focus, and opens with Enter."],
+  },
+  "kb-escape": {
+    checkpoint: "2.1.1.a", result: "needs-review", severity: "Moderate", help: "Escape does not close the dialog.",
+    fix: ["Close the dialog on Escape from any element inside it. A native dialog opened with showModal() does this."],
+    verify: ["Press Escape with focus on each control in the dialog. It closes every time."],
+  },
+  "kb-shortcut": {
+    checkpoint: "2.1.1.b", result: "needs-review", severity: "Moderate", help: "Custom shortcuts may conflict with other keys.",
+    fix: ["Remove access keys, or choose combinations that browsers and screen readers do not use."],
+    verify: ["Try each shortcut with NVDA and VoiceOver running. The shortcut and the screen reader both keep working."],
+  },
+  "kb-trap": {
+    checkpoint: "2.1.2.a", result: "needs-review", severity: "Critical", help: "Focus may be trapped.",
+    fix: ["Let Tab and Shift+Tab leave the component.", "If an editor needs Tab, offer another key and describe it next to the editor."],
+    verify: ["Try Tab, Shift+Tab, arrows, Escape, and Enter. At least one standard or documented key leaves the component."],
+  },
+  "kb-character-shortcut": {
+    checkpoint: "2.1.4.a", result: "needs-review", severity: "Serious", help: "A single key triggers an action.",
+    fix: ["Let people turn the shortcut off or change it, or require a modifier key, or limit it to the focused component."],
+    verify: ["Press the key with focus on the page. Nothing happens, or a setting turns it off."],
+  },
+  "kb-focus-return": {
+    checkpoint: "2.4.3.a", result: "fail", severity: "Serious", help: "Focus does not return after the dialog closes.",
+    fix: ["Store the element that opened the dialog and focus it when the dialog closes.", "If it no longer exists, focus the next logical control."],
+    verify: ["Close the dialog with Escape and with its close button. Focus is on the control that opened it."],
+  },
+  "kb-focus-escapes": {
+    checkpoint: "2.4.3.a", result: "fail", severity: "Critical", help: "Tab leaves an open modal dialog.",
+    fix: ["Open the dialog with showModal(), or make the page behind it inert while it is open."],
+    verify: ["Press Tab and Shift+Tab through the whole dialog. Focus never reaches the dimmed page."],
+  },
+  "kb-focus-lost": {
+    checkpoint: "2.4.3.a", result: "fail", severity: "Serious", help: "Focus is lost after an action.",
+    fix: ["When a control disappears, move focus to the next logical control or to the updated content."],
+    verify: ["Repeat the action. document.activeElement is a control near the change, not the body."],
+  },
+  "kb-first-focus": {
+    checkpoint: "2.4.3.a", result: "advisory", severity: "Minor", help: "Focus does not start on the first control of the dialog.",
+    fix: ["Focus the first interactive element, often the close button.", "The ARIA practices also allow the least destructive button, such as Cancel, or the heading of a long dialog."],
+    verify: ["Open the dialog. Focus starts where people expect to begin."],
+  },
+  "kb-focus-order": {
+    checkpoint: "2.4.3.a", result: "needs-review", severity: "Serious", help: "Tab moves against the order on screen.",
+    fix: ["Put the controls in the HTML in the order they are used, and remove positive tabindex values."],
+    verify: ["Press Tab through the controls. The order is logical and matches what is shown."],
+  },
+  "kb-static-stop": {
+    checkpoint: "2.4.3.a", result: "advisory", severity: "Minor", help: "Focus stops on text that is not interactive.",
+    fix: ["Remove tabindex=\"0\" from static content. Screen readers read it without focus."],
+    verify: ["Press Tab past the content. Focus goes to the next control."],
+  },
+  "kb-no-indicator": {
+    checkpoint: "2.4.7.a", result: "fail", severity: "Serious", help: "Keyboard focus is not visible.",
+    fix: ["Restore the outline, or add a :focus-visible style with a contrast of at least 3:1 against its surroundings."],
+    verify: ["Press Tab to the control. A clear change shows where focus is."],
+  },
+  "kb-focus-hidden": {
+    checkpoint: "2.4.7.a", result: "needs-review", severity: "Serious", help: "Focus lands on something invisible.",
+    fix: ["Show the element while it has focus, or take it out of the Tab order while it is hidden."],
+    verify: ["Press Tab through the area. Every stop can be seen."],
+  },
+  "kb-focus-covered": {
+    checkpoint: "2.4.11", result: "needs-review", severity: "Serious", help: "The focused element is covered or out of view.",
+    fix: ["Scroll the focused element into view, and use scroll-padding to keep it clear of sticky headers and banners."],
+    verify: ["Press Tab and Shift+Tab through the page at 100% and 200% zoom. Part of every focused element stays visible."],
+  },
+  "kb-change-on-focus": {
+    checkpoint: "3.2.1.a", result: "fail", severity: "Serious", help: "Moving focus changes the page.",
+    fix: ["Start navigation, submission, or new windows only when the control is activated."],
+    verify: ["Press Tab through the page without activating anything. No window opens and the page stays the same."],
+  },
+  "kb-disabled-stop": {
+    checkpoint: "4.1.2.a", result: "needs-review", severity: "Moderate", help: "A disabled control takes focus.",
+    fix: ["Use the disabled attribute, which also removes the control from the Tab order.", "If people should find it, keep it focusable and set aria-disabled=\"true\"."],
+    verify: ["Press Tab to the control. It is skipped, or announced as dimmed or unavailable."],
+  },
+  "sr-placeholder-alt": {
+    checkpoint: "1.1.1.b", result: "fail", severity: "Serious", help: "Alternative text must serve the purpose of the image.",
+    fix: ["Replace the placeholder with text that serves the same purpose as the image.", "Use alt=\"\" if the image is decorative."],
+    verify: ["Move to the image with G in NVDA or VO+Command+G. The announcement conveys its purpose."],
+  },
+  "sr-default-title": {
+    checkpoint: "2.4.2.a", result: "fail", severity: "Moderate", help: "The page title must describe the page.",
+    fix: ["Set a title that names the view and the product, and update it on client-side route changes."],
+    verify: ["Reload the page. The first announcement identifies the view."],
+  },
+  "sr-redundant-image-name": {
+    checkpoint: "1.1.1.a", result: "advisory", severity: "Minor", help: "Image text should not repeat the text of its control.",
+    fix: ["Set alt=\"\" on the image, or aria-hidden=\"true\" on an inline SVG."],
+    verify: ["Focus the control. The repeated word is announced once."],
+  },
+  "sr-exposed-svg": {
+    checkpoint: "1.1.1.d", result: "needs-review", severity: "Minor", help: "An unnamed SVG is exposed to assistive technology.",
+    fix: ["If it is decorative, add aria-hidden=\"true\".", "If it carries meaning, add role=\"img\" and an aria-label."],
+    verify: ["Read past the icon with the virtual cursor. Decorative icons are silent and meaningful icons are named."],
+  },
+  "sr-clickable-no-role": {
+    checkpoint: "4.1.2.a", result: "needs-review", severity: "Critical", help: "Content that looks clickable has no control role.",
+    fix: ["Use a native button for an action or a link for navigation.", "If a native element is impossible, add the role, tabindex=\"0\", and Enter and Space handling."],
+    verify: ["Press Tab to the control. Its name and role are announced, and Enter activates it."],
+  },
+  "sr-state-not-exposed": {
+    checkpoint: "4.1.2.a", result: "needs-review", severity: "Serious", help: "A state in the styling has no programmatic equivalent.",
+    fix: ["Expose the state with aria-pressed, aria-selected, aria-expanded, aria-checked, or aria-current, whichever matches the control.", "Update the attribute in the same render as the visual state."],
+    verify: ["Activate the control. The new state is announced, and is repeated when you return to it."],
+  },
+  "sr-popup-state": {
+    checkpoint: "4.1.2.a", result: "needs-review", severity: "Serious", help: "A popup trigger does not expose whether it is open.",
+    fix: ["Set aria-expanded=\"false\" on the trigger and change it to \"true\" while the popup is open."],
+    verify: ["Open and close the popup. Collapsed and expanded are announced."],
+  },
+  "sr-tabs-no-selection": {
+    checkpoint: "4.1.2.b", result: "needs-review", severity: "Serious", help: "A tab list does not expose which tab is selected.",
+    fix: ["Set aria-selected=\"true\" on the active tab and \"false\" on the others."],
+    verify: ["Move through the tabs. Only the active tab is announced as selected."],
+  },
+  "sr-dialog-not-modal": {
+    checkpoint: "1.3.2.a", result: "needs-review", severity: "Serious", help: "Content behind an open dialog can still be read.",
+    fix: ["If the dialog is modal, open a native dialog with showModal(), or add aria-modal=\"true\" and make the background inert.", "No change is needed if users can interact with the page behind it."],
+    verify: ["Open the dialog and read with the virtual cursor. Reading stays inside it until it closes."],
+  },
+  "sr-reading-order": {
+    checkpoint: "1.3.2.a", result: "needs-review", severity: "Serious", help: "Content is read in a different order than it is shown.",
+    fix: ["Put the elements in the HTML in the order people should read them, then position them with CSS.", "Avoid float: right, flex-direction: row-reverse or column-reverse, and order for content whose sequence matters."],
+    verify: ["Read the passage with the virtual cursor. The order makes sense without seeing the page.", "A different order is a failure only if it changes the meaning."],
+  },
+  "sr-reading-jump": {
+    checkpoint: "1.3.2.a", result: "needs-review", severity: "Serious", help: "The screen reader jumped backward on the page.",
+    fix: ["Move the element in the HTML to the place where it is shown.", "No change is needed if both parts make sense in either order."],
+    verify: ["Repeat the read-through. The spoken order keeps the meaning of the page."],
+  },
+  "sr-text-not-read": {
+    checkpoint: "1.3.2.a", result: "needs-review", severity: "Serious", help: "The screen reader passed visible text without reading it.",
+    fix: ["Remove aria-hidden or role=\"presentation\" from meaningful text.", "If the text repeats something already announced, no change is needed."],
+    verify: ["Repeat the read-through. The information is announced once."],
+  },
+  "sr-control-not-read": {
+    checkpoint: "4.1.2.a", result: "needs-review", severity: "Critical", help: "The screen reader skipped a visible control.",
+    fix: ["Remove aria-hidden or role=\"presentation\" from the control and its containers.", "Use a native button, link, or field, so that it is exposed."],
+    verify: ["Read through the area with the virtual cursor. The control is announced with its name and role."],
+  },
+  "sr-read-without-name": {
+    checkpoint: "4.1.2.a", result: "fail", severity: "Critical", help: "The screen reader announced a control without a name.",
+    fix: ["Add visible text, a label, or an aria-label that says what the control does."],
+    verify: ["Move to the control. Its purpose is announced, not only its role."],
+  },
+  "sr-image-not-read": {
+    checkpoint: "1.1.1.b", result: "needs-review", severity: "Moderate", help: "The screen reader skipped a visible image.",
+    fix: ["If the image tells people something, give it alternative text with the same information.", "If it is decorative, no change is needed."],
+    verify: ["Read past the image. Meaningful images are announced, and decorative images are silent."],
+  },
+  "sr-hidden-visible-text": {
+    checkpoint: "1.3.2.a", result: "needs-review", severity: "Serious", help: "Visible text is hidden from screen readers.",
+    fix: ["Remove aria-hidden from the meaningful text, or provide the same information in exposed text."],
+    verify: ["Read the region with the virtual cursor. The information is announced once."],
+  },
+  "sr-repeated-name": {
+    checkpoint: "2.4.6.b", result: "needs-review", severity: "Serious", help: "Several controls share the same name.",
+    fix: ["If they act on different items, add the item to each name, for example \"Delete Priya Shah\", or reference it with aria-labelledby."],
+    verify: ["Press Tab through the controls without looking. Each target is identifiable from its announcement."],
+  },
+  "sr-link-purpose": {
+    checkpoint: "2.4.4.a", result: "needs-review", severity: "Serious", help: "The link purpose may be unclear.",
+    fix: ["Write link text that names the destination.", "If the visible text must stay short, add context with aria-describedby or visually hidden text."],
+    verify: ["Read the link with its own sentence, list item, or table cell. The destination is clear."],
+  },
+  "sr-ungrouped-options": {
+    checkpoint: "1.3.1.d", result: "needs-review", severity: "Serious", help: "Related options have no named group.",
+    fix: ["Wrap the options in a fieldset with a legend, or use role=\"radiogroup\" or role=\"group\" with aria-labelledby."],
+    verify: ["Press Tab into the options. The question is announced with the first option."],
+  },
+  "sr-table-headers": {
+    checkpoint: "1.3.1.b", result: "needs-review", severity: "Serious", help: "Cells styled as headers are not header cells.",
+    fix: ["Use th for each header cell. Add scope=\"col\" or scope=\"row\" when the table has both.", "If the table is only for layout, add role=\"presentation\"."],
+    verify: ["Press T in NVDA, then move between cells with Ctrl+Alt+arrow keys. The header is announced when the column changes."],
+  },
+  "sr-visual-heading": {
+    checkpoint: "1.3.1.e", result: "needs-review", severity: "Moderate", help: "Text styled like a heading is not a heading.",
+    fix: ["If it introduces the content below it, use h1 to h6 at the level that matches the hierarchy."],
+    verify: ["Press H in NVDA or VO+Command+H. Navigation stops on the text with the right level."],
+  },
+  "sr-long-heading": {
+    checkpoint: "1.3.1.e", result: "needs-review", severity: "Moderate", help: "A paragraph may be marked up as a heading.",
+    fix: ["If the text does not introduce the content below it, use a paragraph and style it with CSS."],
+    verify: ["Open the list of headings. Each entry is a short title for its section."],
+  },
+  "sr-repeated-heading": {
+    checkpoint: "2.4.6.a", result: "needs-review", severity: "Moderate", help: "Several headings have the same name.",
+    fix: ["If the sections differ, give each heading a distinct name.", "If they are copies, such as carousel clones, hide the copies with aria-hidden=\"true\" and make them inert."],
+    verify: ["Open the list of headings. Each section appears once and can be told apart."],
+  },
+  "sr-heading-name": {
+    checkpoint: "2.4.6.a", result: "needs-review", severity: "Moderate", help: "The heading name differs from its visible text.",
+    fix: ["Remove the aria-label from the heading so its visible text is announced."],
+    verify: ["Move to the heading. The announcement matches the visible text."],
+  },
+  "sr-visual-list": {
+    checkpoint: "1.3.1.f", result: "needs-review", severity: "Moderate", help: "Text with bullet characters is not a list.",
+    fix: ["Use ul or ol with li, and remove the typed bullet characters."],
+    verify: ["Read the first item. The list and its item count are announced."],
+  },
+  "sr-language-part": {
+    checkpoint: "3.1.2.a", result: "needs-review", severity: "Moderate", help: "Text in another language is not marked.",
+    fix: ["Add the matching lang attribute to the element, for example lang=\"ja\".", "Proper names and technical terms are exempt."],
+    verify: ["Read the passage. The screen reader switches to that language's pronunciation."],
+  },
+  "sr-error-not-linked": {
+    checkpoint: "3.3.1.b", result: "advisory", severity: "Moderate", help: "An invalid field is not linked to its error message.",
+    fix: ["Give the message an id and reference it from the field with aria-describedby.", "Check that the visible text names the field and the problem. Missing text is a failure, while a missing link is a best practice."],
+    verify: ["Focus the invalid field. Its name, invalid state, and error message are announced."],
+  },
+  "sr-required-state": {
+    checkpoint: "3.3.2.c", result: "advisory", severity: "Moderate", help: "A field marked with an asterisk does not expose its required state.",
+    fix: ["Add the required attribute or aria-required=\"true\"."],
+    verify: ["Focus the field. Required is announced."],
+  },
+  "sr-silent-status": {
+    checkpoint: "4.1.3.a", result: "needs-review", severity: "Serious", help: "A status message appeared outside a live region.",
+    fix: ["Render an empty role=\"status\" container on page load, or role=\"alert\" for urgent errors.", "Write the message into that container after the action, without moving focus."],
+    verify: ["Repeat the action with the screen reader on. The message is announced and focus does not move."],
+  },
+  "sr-late-live-region": {
+    checkpoint: "4.1.3.a", result: "needs-review", severity: "Moderate", help: "A live region was added with its message already inside.",
+    fix: ["Keep the live region in the page from load and change only its text."],
+    verify: ["Repeat the action several times in NVDA and VoiceOver. The message is announced every time."],
+  },
+};
+
+export function speechRule(id, checkpoint = speechRules[id].checkpoint) {
+  const { help, severity } = speechRules[id];
+  const { title, slug, page, level } = speechCheckpoints[checkpoint];
+  return {
+    id, description: `${checkpoint} ${title}. ${page ? `Guideline page ${page}` : `WCAG Level ${level}, outside the Deque checklist`}.`, help, url: understanding(slug), severity,
+    tags: ["screen-reader", checkpoint, `wcag${checkpoint.split(".").slice(0, 3).join("")}`],
+  };
+}
+
+// A checkpoint without a finding stays "manual-required": silence is not a pass.
+export function speechLedger(checks, untested = "manual-required") {
+  return Object.entries(speechCheckpoints).filter(([, { extra }]) => !extra).map(([id, { title, at }]) => {
+    const found = checks.filter(({ checkpoint }) => checkpoint === id);
+    const result = ["fail", "needs-review"].find((value) => found.some((check) => check.result === value)) ?? untested;
+    return { id, title: `${title}. Screen reader ${at}.`, result, checks: found.length };
+  });
+}

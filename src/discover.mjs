@@ -1,138 +1,251 @@
-import { mkdir } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import axe from "axe-core";
-import { chromium } from "playwright";
-import { supportedUrl, writeJson } from "./files.mjs";
+import { chromium, firefox, webkit } from "playwright";
+import { z } from "zod";
+import { activeFocus, ariaEvidence } from "./focus.mjs";
+import { captureStep } from "./capture.mjs";
+import { redactEvidence } from "./evidence.mjs";
+import { readJson, supportedUrl, writeJson } from "./files.mjs";
+import { keyboardMarkup, keyboardPass, startAtTop } from "./keyboard.mjs";
 import { writeHtmlReport } from "./reporting.mjs";
+import { probeInteractions } from "./interact.mjs";
+import { acceptCookies, bannerNote, grantPermissions, mediaArguments, passCookieNotice } from "./consent.mjs";
+import { checkpointForAxeRule, speechLedger, speechRule, speechRules } from "./speech-rules.mjs";
+import { scanSpeech, startStatusRecording, waitForQuietDom, watchStatusMessages } from "./speech-scan.mjs";
 import { writeViolations } from "./violations.mjs";
 
+async function recordFinding(page, run, output, { key, result, locator, ...check }) {
+  const number = run.navigation.length + 1;
+  const evidence = { number, key, startedAt: new Date().toISOString(), result, durationMs: 0 };
+  await captureStep(page, evidence, { locator, run, report: output, viewport: result === "fail" });
+  run.navigation.push(evidence);
+  run.checks.push({ step: number, key, result, ...check });
+}
+
+export async function recordSpeech(page, run, output, finding) {
+  const { rule, summary, targets, count, html, computed, frame } = finding;
+  const { fix, verify, result: usual, checkpoint: usualCheckpoint } = speechRules[rule];
+  const { result = usual, checkpoint = usualCheckpoint } = finding;
+  await recordFinding(page, run, output, {
+    id: rule, key: `${rule.startsWith("kb-") ? "Keyboard" : "Screen reader"} ${rule}`, result, foundBy: finding.foundBy ?? "Screen reader scan", selector: JSON.stringify(targets),
+    locator: typeof targets[0] === "string" ? frame.locator(targets[0]).first() : null,
+    frame: frame === page.mainFrame() ? undefined : frame.url().split(/[?#]/)[0],
+    checkpoint, count, summary, sourceCode: html, computed, fix, verify,
+    issueType: { fail: "Violation", advisory: "Best Practice", "needs-review": "Needs Review" }[result],
+    rule: speechRule(rule, checkpoint),
+  });
+}
+
 async function scanPage(page, run, output) {
+  // Inspect speech first: axe.run and screenshots can scroll or change the page.
+  const speech = await scanSpeech(page);
   await page.evaluate(axe.source);
   const results = await page.evaluate(() => window.axe.run(document, {
     resultTypes: ["violations", "incomplete", "passes", "inapplicable"],
   }));
-  run.coverage = `Axe-core ${results.testEngine.version} found ${results.violations.length} failing rules and ${results.incomplete.length} rules requiring review in this state. The navigation trace shows browser keyboard focus and accessible labels. Real screen reader announcements require a separate native run.`;
-  run.review = results.incomplete.map(({ id, help, helpUrl, nodes }) => ({
+  const advisories = results.violations.filter(({ tags }) => tags.includes("best-practice")).length;
+  const count = (result) => speech.findings.filter((finding) => finding.result === result).length;
+  run.coverage = `Axe-core ${results.testEngine.version} found ${results.violations.length - advisories} failing rules, ${advisories} best-practice advisories, and ${results.incomplete.length} rules requiring review in this state. The screen reader scan added ${count("fail")} failures, ${count("advisory")} advisories, and ${count("needs-review")} items for a person to confirm. The navigation trace shows browser keyboard focus and accessible labels. Real screen reader announcements require a separate native run.`;
+  if (speech.failed) run.errors.push(`The screen reader scan did not run on this page. ${speech.skipped[0]}`);
+  if (speech.skipped.length) run.review.push({ id: "screen-reader-scan", help: `Some frames could not be inspected. ${speech.skipped.join(" ")}`, count: speech.skipped.length });
+  if (speech.inventory.length) {
+    run.review.push({ id: "text-alternatives", help: "Compare each text with its image or frame. Only a person can tell whether it matches.", count: speech.inventory.length, targets: speech.inventory });
+  }
+  run.review.push(...results.incomplete.map(({ id, help, helpUrl, nodes }) => ({
     id, help, helpUrl, count: nodes.length,
     targets: nodes.map(({ target, any, all, none }) => ({ target, reasons: [...any, ...all, ...none].map(({ message }) => message) })),
-  }));
+  })));
   for (const finding of results.violations) {
     const { id, description, help, helpUrl, impact, tags } = finding;
+    const bestPractice = tags.includes("best-practice");
     for (const node of finding.nodes) {
-      const number = run.navigation.length + 1;
-      const png = `step-${number}.png`;
-      const folder = `${basename(output, ".json")}-screenshots`;
-      const selector = JSON.stringify(node.target);
-      const evidence = { number, key: `Scan ${id}`, startedAt: new Date().toISOString(), result: "fail", durationMs: 0 };
-      try {
-        const screenshot = join(dirname(output), folder, png);
-        await mkdir(dirname(screenshot), { recursive: true });
-        const locator = node.target.length === 1 && typeof node.target[0] === "string" ? page.locator(node.target[0]).first() : null;
-        if (locator && await locator.count()) {
-          await locator.scrollIntoViewIfNeeded({ timeout: 2500 }).catch(() => {});
-        }
-        await page.screenshot({ path: screenshot, timeout: 5000 });
-        evidence.screenshot = `${folder}/${png}`;
-      } catch (error) {
-        evidence.screenshotError = error.message;
-      }
-      run.navigation.push(evidence);
       const severity = node.impact ?? impact;
-      run.checks.push({
-        id, step: number, result: "fail", key: evidence.key, foundBy: "axe-core", selector,
-        issueType: tags.includes("best-practice") ? "Best Practice" : "Violation",
+      await recordFinding(page, run, output, {
+        id, key: `Scan ${id}`, result: bestPractice ? "advisory" : "fail", foundBy: "axe-core", selector: JSON.stringify(node.target),
+        locator: node.target.every((part) => typeof part === "string")
+          ? node.target.slice(0, -1).reduce((scope, frame) => scope.frameLocator(frame), page).locator(node.target.at(-1)).first() : null,
+        checkpoint: checkpointForAxeRule(id),
+        issueType: bestPractice ? "Best Practice" : "Violation",
         summary: node.failureSummary ?? help, sourceCode: node.html?.slice(0, 1500),
         rule: { id, description, help, url: helpUrl, tags, severity: severity ? severity[0].toUpperCase() + severity.slice(1) : null },
       });
     }
   }
-  run.checkpoints = results.violations.map(({ id, help, nodes }) =>
-    ({ id, title: help, checks: nodes.length, result: "fail" }));
+  for (const finding of speech.findings) await recordSpeech(page, run, output, finding);
+  run.checkpoints = results.violations.map(({ id, help, nodes, tags }) =>
+    ({ id, title: help, checks: nodes.length, result: tags.includes("best-practice") ? "advisory" : "fail" }));
+  return speech.failed ? "blocked" : undefined;
 }
 
-async function trace(page, run, limit, button) {
-  const target = button ? page.getByRole("button", { name: button, exact: true }) : null;
+async function trace(page, run, output, limit, activation) {
   const visited = new Set();
+  const frameIds = new Map();
+  const focusId = ({ path, frame }) => {
+    if (!frameIds.has(frame)) frameIds.set(frame, frameIds.size);
+    return `${frameIds.get(frame)}:${path}`;
+  };
+  const initial = await activeFocus(page);
+  if (initial?.tag !== "body" && initial) visited.add(focusId(initial));
+  const target = activation && page.getByRole(activation.role, { name: activation.name, exact: true });
+  let exit = "limit";
   for (let index = 0; index < limit; index++) {
     const startedAt = new Date();
     await page.keyboard.press("Tab");
-    const active = await page.evaluate(() => {
-      const el = document.activeElement;
-      if (!el || el === document.body) return null;
-      const path = [];
-      for (let node = el; node?.parentElement; node = node.parentElement) {
-        path.unshift(Array.prototype.indexOf.call(node.parentElement.children, node));
-      }
-      return { id: el.id || null, tag: el.localName, path: path.join(".") };
-    });
-    if (!active || visited.has(active.path)) break;
-    visited.add(active.path);
-    const snapshot = await page.locator(":focus").first().ariaSnapshot({ timeout: 1000 }).catch(() => "");
+    const active = await activeFocus(page);
+    if (!active || active.tag === "body" || active.tag === "html") {
+      exit = "left-document";
+      break;
+    }
+    const key = focusId(active);
+    if (visited.has(key)) {
+      exit = "repeated-focus";
+      break;
+    }
+    visited.add(key);
+    const focused = active.frame.locator(":focus").last();
+    const snapshot = await ariaEvidence(focused, 1000);
     const number = run.navigation.length + 1;
-    run.navigation.push({
+    const entry = {
       number, key: "Tab", result: "observed", startedAt: startedAt.toISOString(),
       after: `${active.tag}${active.id ? `#${active.id}` : ""}`, durationMs: Date.now() - startedAt.valueOf(),
-    });
-    run.checks.push({
-      id: "keyboard-trace", step: number, result: "observed", key: "Tab",
-      accessibleSnapshot: snapshot.split("\n").slice(0, 4).join("\n"),
-    });
+    };
+    await captureStep(page, entry, { locator: focused, run, report: output });
+    run.navigation.push(entry);
+    run.checks.push({ id: "keyboard-trace", step: number, result: "observed", key: "Tab", accessibleSnapshot: snapshot });
     if (target && await target.and(page.locator(":focus")).count()) {
       await page.keyboard.press("Enter");
-      run.navigation.push({ number: number + 1, key: `Enter on ${button}`, result: "observed", durationMs: 0 });
+      run.navigation.push({ number: number + 1, key: `Enter on ${activation.name}`, result: "observed", durationMs: 0 });
       return true;
     }
   }
-  return !target;
+  run.traceEnd = exit;
+  const reasons = {
+    limit: `The traversal reached its ${limit}-Tab limit. Remaining stops are untested.`,
+    "repeated-focus": "Tab returned to an earlier focus stop. Check whether this is an intended modal cycle or a keyboard trap.",
+  };
+  if (reasons[exit]) {
+    run.review.push({ id: "keyboard-trace", help: reasons[exit], count: 1 });
+  }
+  return !activation;
 }
 
-function runRecord(name, target, browser) {
+export function runRecord(name, target, browser, browserName, restricted, role) {
   return {
-    schemaVersion: 1, startedAt: new Date().toISOString(), case: name, screenReader: "browser-only",
-    role: "signed out", target, browser: `Chromium ${browser.version()}`, checks: [], navigation: [], checkpoints: [], errors: [],
+    schemaVersion: 2, runId: randomUUID(), evidenceMode: restricted ? "restricted" : "masked", review: [], startedAt: new Date().toISOString(), case: name, screenReader: "browser-only",
+    role, target, browser: `${browserName} ${browser.version()}`, checks: [], navigation: [], checkpoints: [], errors: [],
   };
 }
+
+const discoveryPlan = z.array(z.strictObject({
+  name: z.string().min(1),
+  ready: z.string().min(1).optional(),
+  actions: z.array(z.strictObject({ role: z.enum(["button", "link", "menuitem", "tab"]), name: z.string().min(1), ready: z.string().min(1).optional() })).max(10),
+})).min(1).max(25);
 
 async function main() {
   const { values } = parseArgs({ options: {
     url: { type: "string" }, button: { type: "string" }, ready: { type: "string" }, "landing-ready": { type: "string" }, report: { type: "string" },
     "fixture-fault": { type: "boolean" }, headed: { type: "boolean" },
+    browser: { type: "string", default: "chromium" }, "max-tabs": { type: "string", default: "120" }, states: { type: "string" },
+    "private-evidence": { type: "boolean" }, "masked-evidence": { type: "boolean" },
+    "keep-cookies": { type: "boolean" }, "deny-permissions": { type: "boolean" },
+    interact: { type: "boolean" }, "submit-empty-forms": { type: "boolean" },
+    "storage-state": { type: "string" }, role: { type: "string" },
   } });
   if (!values.url && !values["fixture-fault"]) throw new Error("Pass --url or --fixture-fault.");
+  const session = values["storage-state"];
+  if (session && (!values.url || !values["landing-ready"] || !values.role)) {
+    throw new Error("--storage-state needs --url, --role, and a --landing-ready selector that exists only when signed in.");
+  }
+  if (values["submit-empty-forms"] && !values.interact) throw new Error("--submit-empty-forms needs --interact.");
+  if (session && values.interact) throw new Error("--interact is not available with a signed-in session, where a click can change real data.");
+  // Signed-in pages can show personal data, so readable evidence is an explicit choice.
+  const restricted = Boolean(values["private-evidence"] || (session && !values["masked-evidence"]));
+  const role = values.role ?? "signed out";
   const url = values.url ? supportedUrl(values.url) : new URL("../fixtures/candidates.html?fault=axe", import.meta.url);
   const target = values.url ? url.origin + url.pathname : "bundled fixture";
   const output = resolve(values.report ?? "results/discovery.json");
   const prefix = output.replace(/\.json$/i, "");
   const entries = [];
-  const browser = await chromium.launch({ headless: !values.headed });
+  const engines = { chromium, firefox, webkit };
+  if (!Object.hasOwn(engines, values.browser)) throw new Error("Use chromium, firefox, or webkit for --browser.");
+  const tabLimit = Number(values["max-tabs"]);
+  if (!Number.isInteger(tabLimit) || tabLimit < 1 || tabLimit > 1000) throw new Error("--max-tabs must be 1–1000.");
+  const states = values.states ? discoveryPlan.parse(await readJson(values.states)) : [
+    { name: "Landing page", actions: [] },
+    ...(values.button ? [{ name: `After activating ${values.button}`, actions: [{ role: "button", name: values.button, ready: values.ready }] }] : []),
+  ];
+  const browser = await engines[values.browser].launch({ headless: !values.headed, args: values["deny-permissions"] ? [] : mediaArguments(values.browser) });
   try {
-    for (const state of ["Landing page", ...(values.button ? [`After activating ${values.button}`] : [])]) {
+    for (const state of states) {
       const source = `${prefix}-${entries.length + 1}.json`;
-      const run = runRecord(state, target, browser);
-      entries.push({ run, source });
-      const page = await browser.newPage({ locale: "en-US" });
+      const run = runRecord(state.name, target, browser, values.browser, restricted, role);
+      const context = await browser.newContext({ locale: "en-US", storageState: session });
+      const permissions = values.url && !values["deny-permissions"] ? await grantPermissions(context, url.href) : [];
+      const page = await context.newPage();
       try {
+        await watchStatusMessages(page);
         const response = await page.goto(url.href, { waitUntil: "domcontentloaded", timeout: 20000 });
         if (response && response.status() >= 400) {
           throw new Error(`The target returned HTTP ${response.status()}. The application state was unavailable to automation.`);
         }
+        // The notice can cover the page, so it goes before the readiness check.
+        const accepts = values.url && !values["keep-cookies"];
+        let notice = accepts ? await passCookieNotice(page) : null;
         if (values["landing-ready"]) await page.locator(values["landing-ready"]).first().waitFor({ state: "visible", timeout: 15000 });
-        if (state !== "Landing page") {
-          if (!await trace(page, run, 30, values.button)) throw new Error(`The "${values.button}" button was not reached within the first 30 Tab presses.`);
-          if (values.ready) await page.locator(values.ready).first().waitFor({ state: "visible", timeout: 10000 });
+        if (state.actions.length) await startStatusRecording(page);
+        for (const action of state.actions) {
+          if (!await trace(page, run, source, tabLimit, action)) throw new Error(`Could not reach "${action.name}" with Tab.`);
+          if (action.ready) await page.locator(action.ready).first().waitFor({ state: "visible", timeout: 10000 });
         }
-        await scanPage(page, run, source);
-        if (state === "Landing page") await trace(page, run, 30);
-        run.result = run.checks.some(({ result }) => result === "fail") ? "fail" : "scan-complete";
+        if (state.ready) await page.locator(state.ready).first().waitFor({ state: "visible", timeout: 10000 });
+        // Late styles and scripts change what is exposed. A page that never finishes loading is scanned as it is.
+        await page.waitForLoadState("load", { timeout: 15000 }).catch(() => {});
+        if (!await waitForQuietDom(page)) {
+          run.review.push({ id: "page-still-changing", help: "The page was still changing when it was scanned. Content that appeared later is untested.", count: 1 });
+        }
+        if (accepts && !notice) notice = await acceptCookies(page, { limit: 0 });
+        if (notice) run.review.push(bannerNote(notice));
+        const untested = await scanPage(page, run, source);
+        await trace(page, run, source, tabLimit);
+        if (!state.actions.length) {
+          for (const finding of await keyboardMarkup(page)) await recordSpeech(page, run, source, finding);
+          const pass = await keyboardPass(page, { limit: Math.max(tabLimit, 400) });
+          for (const finding of pass.findings) await recordSpeech(page, run, source, finding);
+          run.coverage += ` The keyboard check stopped at ${pass.stops.length} controls.`;
+          if (!["end-of-page", "cycle"].includes(pass.end)) {
+            run.review.push({ id: "keyboard-check", count: 1, help: pass.end === "page-changed" ? `Moving focus past "${pass.moved}" loaded another page, so the rest was not checked.` : "Tab did not reach the end of the page, so missed controls are not reported." });
+          }
+          if (pass.end === "page-changed") {
+            await page.goto(url.href, { waitUntil: "load", timeout: 20000 });
+          }
+          await startAtTop(page);
+        }
+        if (values.interact && !state.actions.length) {
+          const tried = await probeInteractions(browser, {
+            url: url.href, ready: values["landing-ready"], submitForms: values["submit-empty-forms"],
+            keepCookies: values["keep-cookies"], denyPermissions: values["deny-permissions"],
+            record: (probe, finding) => recordSpeech(probe, run, source, finding),
+          });
+          run.coverage += ` The interaction check opened ${tried.menus} menus, activated ${tried.controls} controls, and submitted ${tried.forms} empty forms. It blocked ${tried.blocked} outgoing requests.`;
+          if (tried.untried || tried.failed) run.review.push({ id: "interaction-check", help: "Some controls could not be activated or exceeded the limit. They are untested.", count: tried.untried + tried.failed });
+        }
+        if (permissions.length) run.coverage += ` The page was allowed to use ${permissions.join(", ")}${values.browser === "chromium" ? ", with a simulated camera and microphone" : ""}.`;
+        run.checkpoints.push(...speechLedger(run.checks, untested));
+        run.coverage += ` Keyboard traversal ended at ${run.traceEnd}.`;
+        run.result = run.checks.some(({ result }) => result === "fail") ? "fail" : run.errors.length ? "blocked" : "scan-complete";
       } catch (error) {
         run.result = "blocked";
         run.errors.push(error.message.replaceAll(url.href, target));
         run.coverage = "No results are claimed for the unavailable portion of this state. Authentication, model responses, and scripted application states outside this scan remain untested.";
       } finally {
-        await page.close();
+        await context.close();
         run.finishedAt = new Date().toISOString();
-        await writeJson(source, run);
+        const saved = redactEvidence(run, run.evidenceMode === "restricted");
+        entries.push({ run: saved, source });
+        await writeJson(source, saved);
       }
     }
   } finally {
@@ -141,11 +254,11 @@ async function main() {
   const html = `${prefix}.html`;
   await writeJson(output, entries.map(({ run }) => run));
   const workbook = await writeViolations(`${prefix}-violations.xlsx`, entries);
-  await writeHtmlReport(html, entries, "Signed-out accessibility discovery", { workbook });
+  await writeHtmlReport(html, entries, session ? `Accessibility discovery: ${role}` : "Signed-out accessibility discovery", { workbook });
   for (const { run } of entries) console.log(`${run.case}: ${run.result}${run.errors.length ? `. ${run.errors.join(" ")}` : ""}`);
   console.log(html);
   process.exitCode = entries.some(({ run }) => run.result === "blocked") ? 2
     : entries.some(({ run }) => run.result === "fail") ? 1 : 0;
 }
 
-main().catch((error) => { console.error(error.message); process.exitCode = 2; });
+if (import.meta.main) main().catch((error) => { console.error(error.message); process.exitCode = 2; });

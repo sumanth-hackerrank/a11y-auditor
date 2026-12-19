@@ -2,4 +2,14 @@ node_modules/
 results/
 .auth/
 .env
-.env.local
+.env.*
+!.env.example
+*.pem
+*.key
+.DS_Store
+*.log
+coverage/
+playwright-report/
+test-results/
+# Notes that stay on this computer.
+docs/private/

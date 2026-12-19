@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { containsPhrase, matchesControlSpeech, planSchema, summarize } from "../src/checkpoints.mjs";
+import { auditResult, containsPhrase, defaultCoverage, matchesControlSpeech, planSchema, summarize } from "../src/checkpoints.mjs";
 
 test("the bundled case validates and unsupported keys are rejected", async () => {
   const plan = JSON.parse(await readFile(new URL("../cases/candidates.json", import.meta.url), "utf8"));
@@ -17,7 +17,9 @@ test("control check accepts alternate wording and rejects a nearly matching wron
     state: ["checked"],
     reject: ["not checked", "unchecked"],
   };
-  assert.equal(matchesControlSpeech(["Check box, Shortlisted only", "checked"], expected), true);
+  assert.equal(matchesControlSpeech(["Check box, Shortlisted only", "checked"], expected), false);
+  assert.equal(matchesControlSpeech(["Check box, Shortlisted only, checked"], expected), true);
+  assert.equal(containsPhrase(["result", "saved"], "result saved"), false);
   assert.equal(matchesControlSpeech(["Shortlisted only, checkbox, not checked"], expected), false);
   assert.equal(matchesControlSpeech(["Miscellaneous option, checkbox, checked"], expected), false);
 });
@@ -29,5 +31,10 @@ test("status speech must contain the relevant message", () => {
 
 test("an unresolved check prevents an aggregate pass", () => {
   const checks = [{ id: "2.4.3.a", result: "pass" }, { id: "2.4.3.a", result: "blocked" }];
-  assert.deepEqual(summarize(checks).map(({ result }) => result), ["blocked", "not-tested", "not-tested"]);
+  const coverage = summarize(checks);
+  assert.equal(coverage.find(({ id }) => id === "2.4.3.a").result, "blocked");
+  assert.equal(auditResult({ errors: [], checkpoints: summarize([
+    { id: "2.4.3.a", result: "pass" }, { id: "4.1.2.a", result: "pass" },
+  ]) }, defaultCoverage, false), "incomplete");
+  assert.equal(auditResult({ errors: [], checkpoints: coverage }, defaultCoverage, false), "incomplete");
 });

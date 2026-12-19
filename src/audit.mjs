@@ -1,19 +1,40 @@
-import { mkdir } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { chromium } from "playwright";
-import { checkpoints, containsPhrase, matchesControlSpeech, planSchema, summarize } from "./checkpoints.mjs";
+import { chromium, firefox, webkit } from "playwright";
+import { auditResult, checkpoints, containsPhrase, defaultCoverage, matchesControlSpeech, planSchema, summarize } from "./checkpoints.mjs";
 import { readJson, supportedUrl, writeJson } from "./files.mjs";
 import { createReader } from "./screen-readers.mjs";
 import { writeHtmlReport } from "./reporting.mjs";
 import { writeViolations } from "./violations.mjs";
+import { bannerNote, grantPermissions, mediaArguments, passCookieNotice } from "./consent.mjs";
+import { captureStep } from "./capture.mjs";
+import { redactEvidence } from "./evidence.mjs";
+import { activeFocus, ariaEvidence, checkSemantics, hasTargetFocus, locate, stableFocus } from "./focus.mjs";
 
 const fixture = new URL("../fixtures/candidates.html", import.meta.url);
 const defaultCase = new URL("../cases/candidates.json", import.meta.url);
-const timeoutMs = 5000;
+const defaultTiming = { focusMs: 2200, settleMs: 280, speechMs: 6000, statusMs: 9000, readyMs: 15000 };
+const drivers = { chromium, firefox, webkit };
+const guardedKeys = new Set(["Enter", "Space", "Escape", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"]);
+const codes = { pass: 0, "browser-only": 0, fail: 1, incomplete: 2, "runner-error": 2 };
 
-async function observe(read, matches, timeout = timeoutMs) {
+function readTiming(values) {
+  const timing = { ...defaultTiming };
+  for (const [option, name] of Object.entries({
+    "focus-ms": "focusMs", "settle-ms": "settleMs", "speech-ms": "speechMs", "status-ms": "statusMs", "ready-ms": "readyMs",
+  })) {
+    if (values[option] === undefined) continue;
+    const ms = Number(values[option]);
+    if (!Number.isInteger(ms) || ms < 25 || ms > 120000) throw new Error(`--${option} must be 25–120000 ms.`);
+    timing[name] = ms;
+  }
+  if (timing.settleMs >= timing.focusMs) throw new Error("--settle-ms must be less than --focus-ms.");
+  return timing;
+}
+
+async function observe(read, matches, timeout = defaultTiming.speechMs) {
   const deadline = Date.now() + timeout;
   let actual = await read();
   while (!matches(actual) && Date.now() < deadline) {
@@ -23,110 +44,244 @@ async function observe(read, matches, timeout = timeoutMs) {
   return { actual, matches: matches(actual) };
 }
 
-async function focusedElement(page, selector) {
-  return page.evaluate((selector) => {
-    const active = document.activeElement;
-    return {
-      matches: Boolean(active?.matches(selector)),
-      element: active ? { tag: active.localName, id: active.id || null } : null,
-    };
-  }, selector);
-}
-
 async function watchFocus(page) {
-  return page.evaluateHandle(() => {
-    const initial = document.activeElement;
+  const actual = await activeFocus(page);
+  const frame = actual?.frame ?? page.mainFrame();
+  return frame.evaluateHandle(() => {
+    const deepFocus = () => {
+      let element = document.activeElement;
+      while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
+      return element;
+    };
+    const initial = deepFocus();
     const changes = [];
+    const controller = new AbortController();
     const listen = (event) => changes.push(event.target.id || event.target.localName);
-    document.addEventListener("focusin", listen);
+    document.addEventListener("focusin", listen, { signal: controller.signal });
+    initial?.addEventListener("focusout", listen, { signal: controller.signal });
     return {
-      finish: () => ({ stayed: initial === document.activeElement && changes.length === 0, changes }),
-      stop: () => document.removeEventListener("focusin", listen),
+      finish: () => ({ stayed: document.hasFocus() && initial === deepFocus() && changes.length === 0, changes }),
+      stop: () => controller.abort(),
     };
   });
 }
 
-async function verifyCapture(context, reader) {
-  const page = await context.newPage();
+let probeIndex = 0;
+async function verifyCapture(browser, reader, timing) {
+  const context = await browser.newContext({ locale: "en-US" });
   try {
-    await page.setContent('<!doctype html><html lang="en"><title>Speech check</title><button id="probe">Speech capture probe</button></html>');
+    const page = await context.newPage();
+    const words = ["maple", "river", "orchard", "mountain", "garden", "ocean"];
+    const probes = Array.from({ length: 3 }, () => `Speech capture probe ${words[probeIndex++ % words.length]}`);
+    const buttons = probes.map((phrase, index) => `<button id="probe-${index}">${phrase}</button>`).join("");
+    await page.setContent(`<!doctype html><html lang="en"><title>Speech check</title><button id="probe-start">Start probe</button>${buttons}</html>`);
     await page.bringToFront();
-    await reader.clearSpokenPhraseLog();
-    await reader.press(page, "Tab", true);
-    const probe = await observe(
-      () => reader.spokenPhraseLog(),
-      (phrases) => containsPhrase(phrases, "Speech capture probe"),
-    );
-    const focus = await focusedElement(page, "#probe");
-    if (!probe.matches || !focus.matches) {
-      throw new Error(`Screen reader probe did not capture speech with keyboard focus. Focus: ${JSON.stringify(focus.element)}. Speech: ${JSON.stringify(probe.actual)}`);
+    await page.locator("#probe-start").focus();
+    let sample;
+    for (const [index, phrase] of probes.entries()) {
+      await reader.clearSpokenPhraseLog();
+      await reader.press(page, "Tab", true);
+      const result = await observe(() => reader.spokenPhraseLog(),
+        (phrases) => containsPhrase(phrases, phrase), Math.max(250, Math.floor(timing.speechMs / 2)));
+      if (result.matches && await hasTargetFocus(page, `#probe-${index}`)) return;
+      sample = result.actual;
     }
+    throw new Error(`The screen reader did not announce a unique focused probe. Focus: ${await focusLabel(page)}. Sample: ${JSON.stringify(sample)}.`);
   } finally {
-    await page.close();
+    await context.close();
   }
 }
 
-async function runStep(page, reader, step, index, checks) {
-  const record = (type, result, evidence) => {
-    const selector = type === "status" ? step.status.selector : step.focus;
-    checks.push({ id: checkpoints[type].id, step: index + 1, key: step.key, result, selector, ...evidence });
-  };
-  const needsSpeech = Boolean(step.control || step.status);
-  const statusLocator = step.status ? page.locator(step.status.selector) : null;
-  const previousStatus = statusLocator ? await statusLocator.allTextContents() : [];
-  const focusWatch = step.status ? await watchFocus(page) : null;
-  const statusMatches = step.status ? (texts) => containsPhrase(texts, step.status.message) : null;
-  let expectedFocusReached = true;
-  try {
-    if (reader) {
-      if (needsSpeech) await reader.clearSpokenPhraseLog();
-      await reader.press(page, step.key, needsSpeech);
-    } else {
-      await page.keyboard.press(step.key);
-    }
+async function watchStatus(locator) {
+  if (await locator.count() !== 1) return null;
+  return locator.evaluateHandle((element) => {
+    let changes = 0;
+    const observer = new MutationObserver((records) => { changes += records.length; });
+    observer.observe(element, { childList: true, characterData: true, subtree: true });
+    return { count: () => changes + observer.takeRecords().length, stop: () => observer.disconnect() };
+  });
+}
 
+async function liveMode(locator) {
+  if (await locator.count() !== 1) return null;
+  return locator.evaluate((element) => {
+    for (let node = element; node; node = node.parentElement ?? node.getRootNode().host) {
+      const explicit = node.getAttribute("aria-live");
+      if (explicit) return explicit;
+      const role = node.getAttribute("role");
+      if (role === "alert") return "assertive";
+      if (["status", "log"].includes(role)) return "polite";
+    }
+    return null;
+  });
+}
+
+const stepName = (step) => step.key ?? step.virtual.command;
+function appendCheck(report, step, index, type, result, evidence = {}) {
+  const target = type === "status" || type === "keyboard" ? step[type]?.selector : type === "error" ? step.error?.field : step.focus;
+  const selector = typeof target === "object" ? [...target.frames, target.selector].join(" → ") : target;
+  report.checks.push({ id: checkpoints[type].id, step: index + 1, key: stepName(step), result, selector, ...evidence });
+}
+
+async function measureSpeech(reader, matcher, ms) {
+  return observe(() => reader.spokenPhraseLog(), matcher, ms);
+}
+
+async function runStep(page, reader, step, index, report, timing, journey) {
+  const record = (type, result, evidence) => appendCheck(report, step, index, type, result, evidence);
+  if (step.virtual) {
+    if (!reader?.virtual) {
+      record("virtual", "blocked", { reason: "The selected reader driver does not expose virtual-cursor commands." });
+      journey.focus = null;
+      return;
+    }
+    await reader.clearSpokenPhraseLog();
+    await reader.virtual(step.virtual.command);
+    const speech = await measureSpeech(reader, (value) => containsPhrase(value, step.virtual.phrase), timing.speechMs);
+    record("virtual", speech.matches ? "pass" : "inconclusive", { expected: step.virtual.phrase, announcements: speech.actual });
+    journey.focus = null;
+    return;
+  }
+
+  const priorTarget = step.preFocus ?? journey.focus;
+  if ((guardedKeys.has(step.key) || step.preFocus) &&
+      (!priorTarget || !await stableFocus(page, priorTarget, timing))) {
+    record("focus", "blocked", { reason: "Action not sent because its required starting focus could not be verified.", expected: priorTarget });
+    journey.stop = true;
+    return;
+  }
+
+  const needsSpeech = Boolean(step.control || step.status);
+  const statusLocator = step.status && locate(page, step.status.selector);
+  const previousStatus = statusLocator ? await statusLocator.allTextContents() : [];
+  const statusWatch = statusLocator ? await watchStatus(statusLocator) : null;
+  const focusWatch = step.status ? await watchFocus(page) : null;
+  const beganWithin = step.noTrap ? await locate(page, step.noTrap.within).evaluate((element) =>
+    element.matches(":focus-within"), undefined, { timeout: timing.focusMs }).catch(() => false) : null;
+  const statusMatches = step.status && ((texts) => containsPhrase(texts, step.status.message));
+  try {
+    if (reader && needsSpeech) await reader.clearSpokenPhraseLog();
+    if (reader) await reader.press(page, step.key, needsSpeech);
+    else await page.keyboard.press(step.key);
+
+    const speechPromise = reader && (step.control || step.status)
+      ? measureSpeech(reader, step.control ? (phrases) => matchesControlSpeech(phrases, step.control) : statusMatches,
+          step.status ? timing.statusMs : timing.speechMs).then((speech) => ({ speech }), (error) => ({ error }))
+      : null;
+
+    const expectedFocusReached = !step.focus || await stableFocus(page, step.focus, timing);
     if (step.focus) {
-      const focus = await observe(() => focusedElement(page, step.focus), (value) => value.matches, 1500);
-      expectedFocusReached = focus.matches;
-      record("focus", focus.matches ? "pass" : "fail", { expected: step.focus, actual: focus.actual.element });
+      const current = await activeFocus(page);
+      record("focus", expectedFocusReached ? "pass" : "fail", { expected: step.focus,
+        actual: current ? { tag: current.tag, id: current.id } : null,
+        ...(!expectedFocusReached && current && {
+          focusedSnapshot: await ariaEvidence(current.frame.locator(":focus").last(), timing.focusMs),
+        }),
+      });
+      journey.focus = expectedFocusReached ? step.focus : null;
+      journey.stop = !expectedFocusReached;
     }
 
     if (step.control) {
-      if (reader && expectedFocusReached) {
-        const speech = await observe(
-          () => reader.spokenPhraseLog(),
-          (phrases) => matchesControlSpeech(phrases, step.control),
-        );
-        record("control", speech.matches ? "pass" : "fail", { expected: step.control, announcements: speech.actual });
-      } else {
-        record("control", "blocked", {
-          reason: expectedFocusReached ? "Requires a real screen reader." : "Keyboard focus missed the intended control.",
-        });
+      const locator = locate(page, step.focus);
+      const ax = expectedFocusReached ? await ariaEvidence(locator, timing.focusMs) : null;
+      const contract = step.control.semantics;
+      const hasState = contract && ["checked", "disabled", "pressed", "expanded", "selected"].some((key) => key in contract);
+      const semantic = expectedFocusReached && contract && (!step.control.state || hasState)
+          && (!step.control.value || contract.value !== undefined)
+        ? await checkSemantics(page, step.focus, contract) : null;
+      const measured = await speechPromise;
+      const { speech, error } = measured ?? {};
+      const finalFocus = expectedFocusReached && await hasTargetFocus(page, step.focus);
+      if (!finalFocus) {
+        const focus = report.checks.find((check) => check.id === checkpoints.focus.id && check.step === index + 1);
+        if (focus?.result === "pass") {
+          focus.result = "fail";
+          focus.reason = "Focus left the expected control during speech verification.";
+        }
+        journey.stop = true;
       }
+      const match = !finalFocus || error ? "blocked"
+        : semantic === false ? "fail"
+        : !reader ? "blocked"
+        : semantic === null || !speech?.matches ? "inconclusive" : "pass";
+      record("control", match, {
+        expected: step.control, computedSemanticsMatch: semantic, accessibleSnapshot: ax,
+        announcements: finalFocus ? speech?.actual ?? [] : [], captureDiagnostics: reader?.captureDiagnostics?.(),
+        reason: !finalFocus ? "Focus did not remain on the target."
+          : error ? "Speech capture errored."
+          : semantic === false ? "Computed semantics did not match the explicit contract."
+          : !reader ? "Requires native speech evidence."
+          : semantic === null ? "Declare the computed role, name, and any tested state or value so speech can be corroborated."
+          : !speech?.matches ? "The capture did not establish the requested announcement." : undefined,
+      });
+      if (error) journey.readerSuspect = true;
     }
 
     if (step.status) {
-      const [message, speech] = await Promise.all([
-        observe(() => statusLocator.allTextContents(), statusMatches),
-        reader ? observe(() => reader.spokenPhraseLog(), statusMatches, 8000) : null,
-      ]);
-      const appeared = message.matches && !statusMatches(previousStatus) && await statusLocator.isVisible();
+      const message = await observe(() => statusLocator.allTextContents(), statusMatches, timing.statusMs);
+      const { speech, error } = await speechPromise ?? {};
+      const changed = !statusMatches(previousStatus) || Boolean(statusWatch && await statusWatch.evaluate((watch) => watch.count()));
+      const visible = message.matches && await statusLocator.isVisible();
       const focus = await focusWatch.evaluate((watch) => watch.finish());
-      const result = !appeared || !focus.stayed ? "fail" : speech ? (speech.matches ? "pass" : "fail") : "blocked";
+      const live = step.status.live && await liveMode(statusLocator);
+      const contractFailed = !visible || !focus.stayed || (step.status.live && step.status.live !== live);
+      const result = !expectedFocusReached || error ? "blocked" : contractFailed ? "fail"
+        : !reader ? "blocked" : !changed || !speech?.matches ? "inconclusive" : "pass";
       record("status", result, {
-        expected: step.status.message,
-        messageAppeared: appeared,
-        messageText: message.actual,
-        focusStayed: focus.stayed,
-        focusChanges: focus.changes,
-        announcements: speech?.actual ?? [],
-        ...(!reader && { reason: "Browser evidence only. The announcement requires a real screen reader." }),
+        expected: step.status.message, expectedLive: step.status.live, actualLive: live,
+        messageAppeared: visible, contentChanged: changed, messageText: message.actual, focusStayed: focus.stayed,
+        focusChanges: focus.changes, announcements: speech?.actual ?? [],
+        captureDiagnostics: reader?.captureDiagnostics?.(),
+        ...(!changed && { reason: "The same visible message was already present and no new update was observed." }),
       });
+      if (error) journey.readerSuspect = true;
+    }
+
+    if (step.keyboard) {
+      const destination = locate(page, step.keyboard.selector);
+      const outcome = await observe(async () => {
+        if (await destination.count() !== 1 || !await destination.isVisible()) return null;
+        return step.keyboard.text ? destination.innerText({ timeout: timing.focusMs }) : "visible";
+      }, (actual) => Boolean(actual) && (!step.keyboard.text || actual.includes(step.keyboard.text)), timing.focusMs);
+      record("keyboard", journey.stop ? "blocked" : outcome.matches ? "pass" : "fail", { expected: step.keyboard, actual: outcome.actual });
+    }
+    if (step.visibleFocus) {
+      const outline = expectedFocusReached ? await locate(page, step.focus).evaluate((element) => {
+        const style = getComputedStyle(element);
+        return { style: style.outlineStyle, width: parseFloat(style.outlineWidth), color: style.outlineColor };
+      }, undefined, { timeout: timing.focusMs }) : null;
+      const visible = outline && !["none", "hidden"].includes(outline.style)
+        && !["transparent", "rgba(0, 0, 0, 0)"].includes(outline.color) && outline.width >= step.visibleFocus.minOutlineWidth;
+      record("visibleFocus", !outline ? "blocked" : visible ? "pass" : "fail", { expected: step.visibleFocus, actual: outline });
+    }
+    if (step.noTrap) {
+      const stillWithin = await locate(page, step.noTrap.within).evaluate((element) =>
+        element.matches(":focus-within"), undefined, { timeout: timing.focusMs }).catch(() => false);
+      const visited = [beganWithin, stillWithin];
+      record("noTrap", !beganWithin ? "blocked" : stillWithin || !expectedFocusReached ? "fail" : "pass", { focusWithinBeforeAndAfter: visited });
+    }
+    if (step.error) {
+      const field = locate(page, step.error.field);
+      const error = locate(page, step.error.message);
+      const valid = await observe(async () => {
+        if (await field.count() !== 1 || await error.count() !== 1 || !await error.isVisible()) return false;
+        const id = await error.getAttribute("id", { timeout: timing.focusMs });
+        return Boolean(id && await field.evaluate((element, messageId) => {
+          const refs = ["aria-describedby", "aria-errormessage"].flatMap((attribute) =>
+            (element.getAttribute(attribute) ?? "").split(/\s+/));
+          return element.getRootNode().getElementById(messageId) && refs.includes(messageId);
+        }, id, { timeout: timing.focusMs })
+          && (await error.innerText({ timeout: timing.focusMs })).includes(step.error.text));
+      }, Boolean, timing.statusMs);
+      record("error", journey.stop ? "blocked" : valid.matches ? "pass" : "fail", { expected: step.error, linkedAndVisible: valid.actual });
     }
   } finally {
-    if (focusWatch) {
-      await focusWatch.evaluate((watch) => watch.stop());
-      await focusWatch.dispose();
+    for (const watch of [focusWatch, statusWatch]) {
+      if (watch) {
+        await watch.evaluate((value) => value.stop()).catch(() => {});
+        await watch.dispose();
+      }
     }
   }
 }
@@ -137,25 +292,39 @@ function errorMessage(error) {
 }
 
 async function focusLabel(page) {
-  const { element } = await focusedElement(page, "*");
+  const element = await activeFocus(page);
   return element?.id ? `${element.tag}#${element.id}` : element?.tag ?? null;
 }
 
-async function recordStep(page, reader, step, index, report, reportPath) {
-  const entry = { number: index + 1, key: step.key, startedAt: new Date().toISOString(), before: null, after: null };
+// The element that shows the result: the failed target, or what the step acted on.
+function stepElement(step, failedId) {
+  const targets = { status: step.status?.selector, keyboard: step.keyboard?.selector, error: step.error?.field };
+  const failedType = Object.keys(targets).find((type) => checkpoints[type].id === failedId);
+  if (failedId) return targets[failedType] ?? step.focus;
+  return targets.status ?? targets.keyboard ?? targets.error ?? step.focus;
+}
+
+async function recordStep(page, reader, step, index, report, reportPath, timing, journey) {
+  const entry = { number: index + 1, key: stepName(step), startedAt: new Date().toISOString(), before: null, after: null };
   const started = Date.now();
   report.navigation.push(entry);
   try {
     entry.before = await focusLabel(page);
-    await runStep(page, reader, step, index, report.checks);
+    await runStep(page, reader, step, index, report, timing, journey);
     entry.after = await focusLabel(page);
     const checks = report.checks.filter((check) => check.step === entry.number);
     entry.result = checks.some((check) => check.result === "fail") ? "fail"
-      : checks.some((check) => check.result === "blocked") ? "blocked" : "pass";
+      : checks.some((check) => check.result === "blocked") ? "blocked"
+      : checks.some((check) => check.result === "inconclusive") ? "inconclusive" : "pass";
     for (const check of checks.filter(({ result, selector }) => result === "fail" && selector)) {
+      if (report.evidenceMode === "restricted") continue;
       try {
-        const target = page.locator(check.selector);
+        const expected = check.id === checkpoints.status.id ? step.status?.selector
+          : check.id === checkpoints.keyboard.id ? step.keyboard?.selector : step.focus;
+        if (!expected) continue;
+        const target = locate(page, expected);
         if (await target.count() === 1) {
+          check.accessibleSnapshot ??= await ariaEvidence(target, timing.focusMs);
           check.sourceCode = await target.evaluate((element) => {
             const attributes = ["id", "class", "role", "type", "tabindex", "disabled", "checked", "aria-label", "aria-labelledby", "aria-describedby", "aria-live", "aria-expanded", "aria-checked", "aria-selected", "aria-valuenow"];
             const clone = element.cloneNode(false);
@@ -175,36 +344,24 @@ async function recordStep(page, reader, step, index, report, reportPath) {
     throw error;
   } finally {
     entry.durationMs = Date.now() - started;
-    if (["fail", "runner-error"].includes(entry.result)) {
-      const folder = `${basename(reportPath, ".json")}-screenshots`;
-      const file = `step-${entry.number}.png`;
-      try {
-        await mkdir(join(dirname(reportPath), folder), { recursive: true });
-        await page.screenshot({ path: join(dirname(reportPath), folder, file), timeout: 5000 });
-        entry.screenshot = `${folder}/${file}`;
-      } catch (error) {
-        entry.screenshotError = errorMessage(error);
-      }
-    }
+    const failed = report.checks.find((check) => check.step === entry.number && check.result === "fail");
+    const target = stepElement(step, failed?.id);
+    await captureStep(page, entry, {
+      locator: target && locate(page, target), run: report, report: reportPath,
+      viewport: ["fail", "runner-error"].includes(entry.result),
+    });
   }
 }
 
-export function createAuditSession({ browserOnly = false, macDriver = "applescript" } = {}) {
+export function createAuditSession({ browserOnly = false, macDriver = "applescript", browserName = "chromium" } = {}) {
   let browser;
   let reader;
   let opening;
   async function start() {
     if (!browserOnly) reader = await createReader(process.platform, macDriver);
-    browser = await chromium.launch({ headless: browserOnly });
-    if (reader) {
-      await reader.start();
-      const probe = await browser.newContext({ locale: "en-US" });
-      try {
-        await verifyCapture(probe, reader);
-      } finally {
-        await probe.close();
-      }
-    }
+    if (!Object.hasOwn(drivers, browserName)) throw new Error("Use chromium, firefox, or webkit for --browser.");
+    browser = await drivers[browserName].launch({ headless: browserOnly, args: mediaArguments(browserName) });
+    await reader?.start();
     return { browser, reader };
   }
   return {
@@ -226,6 +383,9 @@ export async function runAudit(values, sharedSession) {
   const plan = planSchema.parse(await readJson(values.case ?? defaultCase));
   const url = values.url ? supportedUrl(values.url) : new URL(fixture);
   const macDriver = values["mac-driver"] ?? "applescript";
+  const browserName = values.browser ?? "chromium";
+  const timing = readTiming(values);
+  if (plan.draft && !values["allow-draft"]) throw new Error("Review the AI draft against the QA case and use --allow-draft only to preview it.");
   if (!["applescript", "guidepup"].includes(macDriver)) {
     throw new Error("--mac-driver must be applescript or guidepup.");
   }
@@ -247,7 +407,12 @@ export async function runAudit(values, sharedSession) {
     throw new Error("--artifact-base-url must be a directory URL with a trailing slash and no query or fragment.");
   }
   const report = {
-    schemaVersion: 1,
+    schemaVersion: 2,
+    runId: randomUUID(),
+    required: plan.required ?? defaultCoverage,
+    evidenceMode: values["private-evidence"] || values["storage-state"] ? "restricted" : "masked",
+    timing,
+    draft: Boolean(plan.draft),
     startedAt: new Date().toISOString(),
     case: plan.name,
     role: values.role ?? "demo",
@@ -263,20 +428,40 @@ export async function runAudit(values, sharedSession) {
     errors: [],
   };
 
-  const session = sharedSession ?? createAuditSession({ browserOnly, macDriver });
+  const session = sharedSession ?? createAuditSession({ browserOnly, macDriver, browserName });
   let context;
   try {
     const { browser, reader } = await session.open();
-    if (reader) report.driver = reader.driver;
-    report.browser = `Chromium ${browser.version()}`;
+    if (reader) {
+      report.driver = reader.driver;
+      report.captureKind = reader.captureKind;
+      await verifyCapture(browser, reader, timing);
+    }
+    report.browser = `${browserName} ${browser.version()}`;
     context = await browser.newContext({ locale: "en-US", storageState: values["storage-state"] });
+    if (values.url && !values["deny-permissions"]) await grantPermissions(context, url.href);
     const page = await context.newPage();
-    const response = await page.goto(url.href, { waitUntil: "domcontentloaded", timeout: 15000 });
+    const response = await page.goto(url.href, { waitUntil: "domcontentloaded", timeout: timing.readyMs });
     if (response && response.status() >= 400) throw new Error(`Target returned HTTP ${response.status()}.`);
-    if (values.ready) await page.locator(values.ready).waitFor({ state: "visible", timeout: 10000 });
+    const notice = values.url && !values["keep-cookies"] ? await passCookieNotice(page) : null;
+    if (notice) report.review = [bannerNote(notice)];
+    if (values.ready) await page.locator(values.ready).waitFor({ state: "visible", timeout: timing.readyMs });
     await page.bringToFront();
+    const journey = { focus: null, stop: false, readerSuspect: false };
     for (const [index, step] of plan.steps.entries()) {
-      await recordStep(page, reader, step, index, report, reportPath);
+      if (journey.stop) break;
+      await recordStep(page, reader, step, index, report, reportPath, timing, journey);
+      const uncertain = report.checks.some((check) => check.step === index + 1 && check.result === "inconclusive");
+      if (reader && (uncertain || journey.readerSuspect)) {
+        try {
+          await verifyCapture(browser, reader, timing);
+          await page.bringToFront();
+          journey.readerSuspect = false;
+        } catch (error) {
+          report.errors.push(`Reader recheck failed at step ${index + 1}: ${errorMessage(error)}`);
+          journey.stop = true;
+        }
+      }
     }
   } catch (error) {
     report.errors.push(errorMessage(error));
@@ -284,42 +469,38 @@ export async function runAudit(values, sharedSession) {
     await context?.close().catch((error) => report.errors.push(errorMessage(error)));
     if (!sharedSession) await session.close().catch((error) => report.errors.push(errorMessage(error)));
   }
-  if (report.errors.length > 0) {
-    for (const [index, step] of plan.steps.entries()) {
-      for (const [type, { id }] of Object.entries(checkpoints)) {
-        const alreadyRecorded = report.checks.some((check) => check.id === id && check.step === index + 1);
-        if (step[type] && !alreadyRecorded) {
-          report.checks.push({ id, step: index + 1, key: step.key, result: "blocked", reason: "Runner stopped before this check." });
-        }
+  for (const [index, step] of plan.steps.entries()) {
+    for (const [type, { id }] of Object.entries(checkpoints)) {
+      const alreadyRecorded = report.checks.some((check) => check.id === id && check.step === index + 1);
+      if (step[type] && !alreadyRecorded) {
+        appendCheck(report, step, index, type, "blocked", { reason: "Runner stopped before this check." });
       }
     }
   }
   report.checkpoints = summarize(report.checks);
-  report.result = report.errors.length ? "runner-error"
-    : report.checkpoints.some(({ result }) => result === "fail") ? "fail"
-    : browserOnly ? "browser-only"
-    : report.checkpoints.some(({ result }) => result === "blocked") ? "blocked"
-    : "pass";
+  report.result = auditResult(report, report.required, browserOnly);
+  if (report.draft && report.result === "pass") report.result = "incomplete";
+  report.coverage = `Required checkpoint scope: ${report.required.join(", ")}. This result covers the authored journey.`;
 
   report.finishedAt = new Date().toISOString();
-  await writeJson(reportPath, report);
-  const entries = [{ run: report, source: reportPath }];
+  const evidence = redactEvidence(report, report.evidenceMode === "restricted");
+  await writeJson(reportPath, evidence);
+  const entries = [{ run: evidence, source: reportPath }];
   await writeViolations(workbookPath, entries);
   await writeHtmlReport(htmlPath, entries, "Accessibility audit", { workbook: workbookPath });
   console.log(`${report.result}: ${htmlPath}`);
   console.log(`JSON evidence: ${reportPath}`);
   console.log(`Excel violations: ${workbookPath}`);
   for (const { id, title, result } of report.checkpoints) console.log(`  ${id} ${title}: ${result}`);
-  for (const error of report.errors) console.error(error);
-  const code = { pass: 0, "browser-only": 0, fail: 1, blocked: 2, "runner-error": 2 }[report.result];
-  return { code, report, reportPath };
+  for (const error of evidence.errors) console.error(error);
+  return { code: codes[report.result], report: evidence, reportPath };
 }
 
 if (import.meta.main) {
   try {
     const { values } = parseArgs({ options: Object.fromEntries([
-      ...["case", "url", "role", "ready", "storage-state", "mac-driver", "fault", "report", "html", "xlsx", "share-url", "artifact-base-url"].map((key) => [key, { type: "string" }]),
-      ["browser-only", { type: "boolean" }],
+      ...["case", "url", "role", "ready", "storage-state", "mac-driver", "fault", "report", "html", "xlsx", "share-url", "artifact-base-url", "browser", "focus-ms", "settle-ms", "speech-ms", "status-ms", "ready-ms"].map((key) => [key, { type: "string" }]),
+      ...["browser-only", "private-evidence", "allow-draft", "keep-cookies", "deny-permissions"].map((key) => [key, { type: "boolean" }]),
     ]) });
     process.exitCode = (await runAudit(values)).code;
   } catch (error) {

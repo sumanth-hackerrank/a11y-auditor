@@ -31,6 +31,15 @@ try {
       role: { type: "string" },
       "browser-only": { type: "boolean" },
       "mac-driver": { type: "string" },
+      browser: { type: "string" },
+      "focus-ms": { type: "string" },
+      "settle-ms": { type: "string" },
+      "speech-ms": { type: "string" },
+      "status-ms": { type: "string" },
+      "ready-ms": { type: "string" },
+      "private-evidence": { type: "boolean" },
+      "keep-cookies": { type: "boolean" },
+      "deny-permissions": { type: "boolean" },
     },
   });
   const configPath = resolve(values.config);
@@ -42,14 +51,14 @@ try {
   const entries = [];
   const statuses = [];
   const runDirectory = join(resolve(values.output), "runs", randomUUID());
-  const session = createAuditSession({ browserOnly: values["browser-only"], macDriver: values["mac-driver"] });
+  const session = createAuditSession({ browserOnly: values["browser-only"], macDriver: values["mac-driver"], browserName: values.browser });
   try {
     for (const entry of selected) {
       const source = join(runDirectory, `${entry.id}.json`);
       let run;
       try {
         const audit = await runAudit({
-          case: relativeToConfig(entry.plan), role: entry.role, report: source,
+          ...values, case: relativeToConfig(entry.plan), role: entry.role, report: source,
           url: entry.url, ready: entry.ready,
           "storage-state": entry.storageState && relativeToConfig(entry.storageState),
           "share-url": entry.shareUrl, "artifact-base-url": entry.artifactBaseUrl,
@@ -70,7 +79,8 @@ try {
       console.error(`Session cleanup failed: ${error.message}`);
     });
   }
-  const result = statuses.includes(2) ? "runner-error" : statuses.includes(1) ? "fail"
+  const result = entries.some(({ run }) => run.result === "runner-error") || statuses.length > entries.length
+    ? "runner-error" : statuses.includes(1) ? "fail" : statuses.includes(2) ? "incomplete"
     : values["browser-only"] ? "browser-only" : "pass";
   const summaryPath = await writeJson(join(values.output, "suite.json"), {
     name: suite.name,
@@ -83,7 +93,7 @@ try {
   const workbook = await writeViolations(join(values.output, "violations.xlsx"), entries);
   await writeHtmlReport(htmlPath, entries, suite.name, { workbook });
   console.log(`Suite ${result}. Open ${resolve(htmlPath)}. Evidence index ${summaryPath}.`);
-  process.exitCode = result === "runner-error" ? 2 : result === "fail" ? 1 : 0;
+  process.exitCode = ["runner-error", "incomplete"].includes(result) ? 2 : result === "fail" ? 1 : 0;
 } catch (error) {
   console.error(error.message);
   process.exitCode = 2;

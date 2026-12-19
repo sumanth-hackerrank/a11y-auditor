@@ -1,86 +1,247 @@
 import { readFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { evidenceBundle } from "./bundle.mjs";
+import { readScreenshot } from "./screenshot.mjs";
 import { writeText } from "./files.mjs";
+import { speechCheckpoints } from "./speech-rules.mjs";
 
 const escape = (value) => String(value ?? "—").replace(/[&<>"']/g, (char) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
 })[char]);
 const json = (value) => escape(JSON.stringify(value, null, 2));
-const label = (result) => escape(result?.replaceAll("-", " ") ?? "unknown");
 
-async function renderScreenshot(step, source) {
-  if (!step.screenshot) {
-    return step.screenshotError ? `<p>Screenshot unavailable. ${escape(step.screenshotError)}</p>` : "";
+const resultNames = {
+  fail: "Failed", "runner-error": "Runner error", "needs-review": "Needs review", advisory: "Best practice", blocked: "Blocked",
+  inconclusive: "Inconclusive", pass: "Passed", observed: "Recorded", "manual-required": "Test by hand", "not-tested": "Not tested",
+  "scan-complete": "No failures found", "browser-only": "Browser only", incomplete: "Incomplete",
+};
+const ranks = ["fail", "runner-error", "needs-review", "blocked", "inconclusive", "advisory", "pass", "observed"];
+const severities = ["Critical", "Serious", "Moderate", "Minor"];
+const rank = (list, value) => (list.indexOf(value) + 1) || list.length + 1;
+const resultName = (result) => escape(resultNames[result] ?? result?.replaceAll("-", " ") ?? "Unknown");
+const badge = (result) => `<span class="badge ${escape(result)}">${resultName(result)}</span>`;
+const list = (items, tag = "ol") => `<${tag}>${items.map((item) => `<li>${escape(item)}</li>`).join("")}</${tag}>`;
+
+async function embed(source, path, alt) {
+  const bytes = await readScreenshot(source, path);
+  return `<img decoding="async" alt="${escape(alt)}" src="data:image/png;base64,${bytes.toString("base64")}">`;
+}
+
+async function elementFigure(step, source) {
+  const result = { pass: "passed", fail: "failed", observed: "recorded" }[step?.result] ?? step?.result?.replaceAll("-", " ");
+  if (!step?.elementScreenshot) {
+    const reason = step?.elementError ?? step?.screenshotError;
+    return `<p class="no-image">${escape(reason ?? "No element image for this step.")}</p>`;
   }
   try {
-    const file = resolve(dirname(source), step.screenshot);
-    const root = resolve(dirname(source));
-    if (!file.startsWith(root + (process.platform === "win32" ? "\\" : "/")) || !file.endsWith(".png")) {
-      throw new Error("Screenshot path is outside the report directory or is not a PNG.");
-    }
-    const bytes = await readFile(file);
-    if (bytes.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") throw new Error("Invalid PNG.");
-    return `<figure><img alt="Browser viewport after step ${escape(step.number)}" src="data:image/png;base64,${bytes.toString("base64")}"><figcaption>Viewport at failure, step ${escape(step.number)}</figcaption></figure>`;
+    // A wide, flat image is unreadable in the side column, so it gets its own row.
+    const bytes = await readScreenshot(source, step.elementScreenshot);
+    const wide = bytes.readUInt32BE(16) > 480 && bytes.readUInt32BE(16) > bytes.readUInt32BE(20) * 4;
+    return `<figure class="element${wide ? " wide" : ""}">${await embed(source, step.elementScreenshot, `Element at step ${step.number}, ${result}`)}</figure>`;
   } catch (error) {
-    return `<p>Screenshot unavailable. ${escape(error.message)}</p>`;
+    return `<p class="no-image">Element image unavailable. ${escape(error.message)}</p>`;
   }
 }
 
-function renderCheck(check) {
-  const { id, result, step, key, ...details } = check;
-  return `<div class="check"><p><strong>${escape(id)}</strong> <span class="badge ${escape(result)}">${label(result)}</span></p><pre>${json(details)}</pre></div>`;
+async function viewport(step, source) {
+  if (!step?.screenshot) return "";
+  try {
+    return `<figure class="viewport">${await embed(source, step.screenshot, `Browser viewport after step ${step.number}`)}<figcaption>Whole viewport at step ${escape(step.number)}</figcaption></figure>`;
+  } catch (error) {
+    return `<p>Viewport image unavailable. ${escape(error.message)}</p>`;
+  }
 }
 
-async function renderRun({ run, source }) {
-  const steps = await Promise.all((run.navigation ?? []).map(async (step) => {
-    const checks = (run.checks ?? []).filter((check) => check.step === step.number);
-    return `<li class="step">
-      <details ${step.result === "fail" || step.result === "runner-error" ? "open" : ""}>
-        <summary><strong>Step ${escape(step.number)} · ${escape(step.key)}</strong>
-          <span class="badge ${escape(step.result)}">${label(step.result)}</span>
-          <span class="duration">${escape(step.durationMs)} ms</span></summary>
-        <p>Focus before <code>${escape(step.before)}</code> · Focus after <code>${escape(step.after)}</code></p>
-        ${step.error ? `<p>${escape(step.error)}</p>` : ""}
-        ${checks.map(renderCheck).join("")}
-        ${await renderScreenshot(step, source)}
-      </details>
-    </li>`;
+// Selectors are stored as JSON arrays. Show them the way a person would type them.
+function selectors(value) {
+  let parsed;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return value ? [value] : [];
+  }
+  return Array.isArray(parsed) ? parsed.map((entry) => (Array.isArray(entry) ? entry.join(" >>> ") : String(entry))) : [String(parsed)];
+}
+
+const axeAdvice = (check) => String(check.summary ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
+
+async function renderInstance(check, step, source, shared) {
+  const targets = selectors(check.selector);
+  const axe = check.foundBy === "axe-core";
+  const [lead, ...details] = shared ? [] : axe ? axeAdvice(check) : [check.summary];
+  return `<li class="instance ${escape(check.result)}" data-result="${escape(check.result)}">
+    ${await elementFigure(step, source)}
+    <div class="facts">
+      <p class="summary">${badge(check.result)}${lead ? ` ${escape(lead)}` : ""}</p>
+      ${details.length ? list(details, "ul") : ""}
+      ${targets.length ? `<p class="where"><span>${axe && targets.length > 1 ? "Element inside frames" : targets.length > 1 ? "Elements" : "Element"}</span> ${targets.map((target) => `<code>${escape(target)}</code>`).join(" ")}</p>` : ""}
+      ${check.frame ? `<p class="where"><span>Embedded frame</span> <code>${escape(check.frame)}</code></p>` : ""}
+      ${check.computed?.role ? `<p class="where"><span>Exposed as</span> <code>${escape(check.computed.name || "no name")}, ${escape(check.computed.role)}</code> (computed by the browser, not captured speech)</p>` : ""}
+      ${check.sourceCode || step?.screenshot ? `<details><summary>Source${step?.screenshot ? " and whole page" : ""}, step ${escape(check.step)}</summary>${check.sourceCode ? `<pre tabindex="0" role="region" aria-label="Source at step ${escape(check.step)}">${escape(check.sourceCode)}</pre>` : ""}${await viewport(step, source)}</details>` : ""}
+    </div>
+  </li>`;
+}
+
+async function renderRule(checks, steps, source) {
+  const [first] = checks;
+  const { rule } = first;
+  // Advice that is identical for every element is shown once.
+  const shared = first.foundBy === "axe-core" && checks.every((check) => check.summary === first.summary) ? axeAdvice(first) : null;
+  const items = await Promise.all(checks.map((check) => renderInstance(check, steps.get(check.step), source, shared)));
+  const link = /^https?:/.test(rule.url ?? "") ? `<a href="${escape(rule.url)}">About this requirement<span class="sr-only">: ${escape(rule.help)}</span></a>` : "";
+  return `<article class="rule">
+    <header><h4>${escape(rule.help)}</h4>
+      <p class="tags">${rule.severity ? `<span class="severity ${escape(rule.severity)}">${escape(rule.severity)}</span>` : ""}<span>${checks.length} ${checks.length === 1 ? "place" : "places"}</span><code>${escape(first.id)}</code>${link}</p></header>
+    ${first.fix ? `<div class="guidance"><div><h5>How to fix</h5>${list(first.fix)}</div><div><h5>Check with a screen reader</h5>${list(first.verify ?? [], "ul")}</div></div>` : ""}
+    ${shared?.length ? `<div class="guidance"><div><h5>${escape(shared[0])}</h5>${list(shared.slice(1), "ul")}</div></div>` : ""}
+    <ol class="instances">${items.slice(0, 3).join("")}</ol>
+    ${items.length > 3 ? `<details class="more"><summary>Show ${items.length - 3} more of the same</summary><ol class="instances" start="4">${items.slice(3).join("")}</ol></details>` : ""}
+  </article>`;
+}
+
+function bucket(items, key) {
+  const groups = new Map();
+  for (const item of items) groups.set(key(item), [...groups.get(key(item)) ?? [], item]);
+  return [...groups];
+}
+const worst = (checks) => Math.min(...checks.map((check) => rank(ranks, check.result) * 10 + rank(severities, check.rule?.severity)));
+
+async function renderFindings(findings, steps, source, prefix) {
+  const groups = bucket(findings, (check) => check.checkpoint ?? "other").sort(([, a], [, b]) => worst(a) - worst(b));
+  const contents = [];
+  const sections = await Promise.all(groups.map(async ([id, checks], index) => {
+    const title = id === "other" ? "Other accessibility rules" : `${id} ${speechCheckpoints[id]?.title ?? ""}`;
+    const anchor = `${prefix}-group-${index + 1}`;
+    const [result] = checks.map((check) => check.result).sort((a, b) => rank(ranks, a) - rank(ranks, b));
+    contents[index] = { anchor, title, count: checks.length, result };
+    const rules = bucket(checks, (check) => check.id).sort(([, a], [, b]) => worst(a) - worst(b));
+    const cards = await Promise.all(rules.map(([, same]) => renderRule(same, steps, source)));
+    return `<section class="group" id="${anchor}" aria-labelledby="${anchor}-title"><h3 id="${anchor}-title" tabindex="-1">${escape(title)}</h3>${cards.join("")}</section>`;
   }));
-  const pending = (run.checks ?? []).filter((check) =>
-    !(run.navigation ?? []).some((step) => step.number === check.step));
-  const checkpoints = (run.checkpoints ?? []).map(({ id, title, result, checks }) =>
-    `<tr><th scope="row">${escape(id)} ${escape(title)}</th><td><span class="badge ${escape(result)}">${label(result)}</span></td><td>${escape(checks)}</td></tr>`,
-  ).join("");
-  return `<section class="run">
-    <h2>${escape(run.case)}</h2>
-    <p class="meta">${escape(run.role)} · ${escape(run.screenReader)} · ${escape(run.driver ?? run.browser)} · <strong>${label(run.result)}</strong></p>
-    <dl><dt>Target</dt><dd>${escape(run.target)}</dd><dt>Browser</dt><dd>${escape(run.browser)}</dd>
-      <dt>Started</dt><dd>${escape(run.startedAt)}</dd><dt>Finished</dt><dd>${escape(run.finishedAt)}</dd>
-      ${run.fault ? `<dt>Injected fixture fault</dt><dd>${escape(run.fault)}</dd>` : ""}</dl>
-    ${run.errors?.length ? `<h3>Runner errors</h3><ul>${run.errors.map((error) => `<li>${escape(error)}</li>`).join("")}</ul>` : ""}
-    ${run.coverage ? `<h3>Coverage</h3><p>${escape(run.coverage)}</p>` : ""}
-    <table><caption>Checkpoint results</caption><thead><tr><th scope="col">Checkpoint</th><th scope="col">Result</th><th scope="col">Checks</th></tr></thead><tbody>${checkpoints}</tbody></table>
-    <h3>Navigation steps</h3>
-    ${steps.length ? `<ol class="navigation">${steps.join("")}</ol>` : "<p>No navigation steps recorded.</p>"}
-    ${pending.length ? `<h3>Checks without a recorded navigation step</h3><ol>${pending.map((check) => `<li>Step ${escape(check.step)} ${renderCheck(check)}</li>`).join("")}</ol>` : ""}
-    ${run.review?.length ? `<h3>Needs review</h3><ul>${run.review.map(({ id, help, count, targets }) => `<li>${escape(id)}. ${escape(help)} (${escape(count)} targets)${targets?.length ? `<pre>${json(targets)}</pre>` : ""}</li>`).join("")}</ul>` : ""}
+  return { contents, html: sections.join("\n") };
+}
+
+function plain(value) {
+  if (value == null || value === "") return "None";
+  if (Array.isArray(value)) return value.length ? value.map(plain).join(" / ") : "None";
+  if (typeof value === "object") return Object.entries(value).map(([key, entry]) => `${key}: ${plain(entry)}`).join("; ");
+  return String(value);
+}
+
+function renderCheck(check, titles) {
+  const { id, result, step: _step, key: _key, ...details } = check;
+  const rows = [
+    ["Expected", details.expected], ["Found", details.actual], ["Heard", details.announcements?.length ? details.announcements : undefined],
+    ["Message", details.messageText], ["Exposed as", details.accessibleSnapshot], ["Element", details.selector], ["Why", details.reason],
+  ].filter(([, value]) => value !== undefined && value !== null);
+  return `<div class="check"><p class="summary">${badge(result)} <strong>${escape(id)}</strong> ${escape(titles.get(id) ?? "")}</p>
+    ${rows.length ? `<dl>${rows.map(([name, value]) => `<dt>${name}</dt><dd>${escape(plain(value))}</dd>`).join("")}</dl>` : ""}
+    <details><summary>Raw evidence<span class="sr-only"> for ${escape(id)}, step ${escape(check.step)}</span></summary><pre tabindex="0" role="region" aria-label="Raw evidence for ${escape(id)}, step ${escape(check.step)}">${json(details)}</pre></details></div>`;
+}
+
+async function renderStep(step, checks, source, titles) {
+  const open = ["fail", "runner-error"].includes(step.result);
+  return `<li class="step ${escape(step.result)}" data-result="${escape(step.result)}">
+    ${await elementFigure(step, source)}
+    <div class="facts">
+      <p class="summary">${badge(step.result)} <strong>Step ${escape(step.number)} · ${escape(step.key)}</strong> <span class="quiet">${escape(step.durationMs)} ms</span></p>
+      <p class="where"><span>Focus</span> <code>${escape(step.before ?? "start")}</code> to <code>${escape(step.after ?? "none")}</code></p>
+      ${step.error ? `<p>${escape(step.error)}</p>` : ""}
+      <details ${open ? "open" : ""}><summary>Checks (${checks.length})<span class="sr-only"> at step ${escape(step.number)}</span></summary>${checks.map((check) => renderCheck(check, titles)).join("")}${await viewport(step, source)}</details>
+    </div>
+  </li>`;
+}
+
+async function renderStop(step, check, source) {
+  return `<li class="stop observed" data-result="observed">${await elementFigure(step, source)}<p><strong>${escape(step.key)}</strong> <code>${escape(step.after ?? "")}</code></p>
+    ${check?.accessibleSnapshot ? `<p class="quiet">${escape(check.accessibleSnapshot.split("\n")[0].replace(/^- /, ""))}</p>` : ""}</li>`;
+}
+
+async function renderRun({ run, source }, index) {
+  const prefix = `run-${index + 1}`;
+  const navigation = run.navigation ?? [];
+  const checks = run.checks ?? [];
+  const steps = new Map(navigation.map((step) => [step.number, step]));
+  const titles = new Map((run.checkpoints ?? []).map(({ id, title }) => [id, title]));
+  // Discovery findings carry their rule. Journey checks belong to a step.
+  const findings = checks.filter((check) => check.rule);
+  const taken = new Set(findings.map((check) => check.step));
+  const others = navigation.filter((step) => !taken.has(step.number));
+  const stops = others.filter((step) => step.result === "observed");
+  const journey = others.filter((step) => step.result !== "observed");
+  const checksAt = (step) => checks.filter((check) => check.step === step.number && !check.rule);
+  const pending = checks.filter((check) => !steps.has(check.step));
+  const { contents, html } = await renderFindings(findings, steps, source, prefix);
+  const journeyHtml = (await Promise.all(journey.map((step) => renderStep(step, checksAt(step), source, titles)))).join("");
+  const stopsHtml = (await Promise.all(stops.map((step) => renderStop(step, checksAt(step)[0], source)))).join("");
+  const coverage = run.checkpoints ?? [];
+  const manual = coverage.filter(({ result }) => ["manual-required", "not-tested"].includes(result)).length;
+  if (journey.length) contents.push({ anchor: `${prefix}-journey`, title: "Keyboard journey", count: journey.length });
+  if (stops.length) contents.push({ anchor: `${prefix}-stops`, title: "Keyboard path", count: stops.length });
+  if (run.heard?.length) contents.push({ anchor: `${prefix}-heard`, title: "Order read by VoiceOver", count: run.heard.length });
+  contents.push({ anchor: `${prefix}-coverage`, title: "Checkpoint coverage", count: coverage.length });
+  const body = `<section class="run" id="${prefix}" aria-labelledby="${prefix}-title">
+    <header class="run-head"><h2 id="${prefix}-title">${escape(run.case)}</h2> ${badge(run.result)}
+      <p class="meta">${[run.target, run.role, run.screenReader, run.browser, run.startedAt && `${run.startedAt.slice(0, 16).replace("T", " ")} UTC`].filter(Boolean).map(escape).join(" · ")}</p>
+      ${run.fault ? `<p>Injected fixture fault: ${escape(run.fault)}</p>` : ""}
+      ${run.errors?.length ? `<div class="alert"><h3>The run had errors</h3>${list(run.errors, "ul")}</div>` : ""}
+    </header>
+    ${html}
+    ${journey.length ? `<section class="group" id="${prefix}-journey"><h3 tabindex="-1">Keyboard journey</h3><ol class="journey">${journeyHtml}</ol></section>` : ""}
+    ${stops.length ? `<section class="group" id="${prefix}-stops"><h3 tabindex="-1">Keyboard path</h3><p class="quiet">Each Tab stop in order. These are recorded, not judged.</p><ol class="stops">${stopsHtml}</ol></section>` : ""}
+    ${run.heard?.length ? `<section class="group" id="${prefix}-heard"><h3 tabindex="-1">Order read by VoiceOver</h3><p class="quiet">Every item in the order it was spoken. Items marked Jump sit above or before the previous item on the page.</p><ol class="heard">${run.heard.map(({ text, jump }) => `<li>${jump ? `${badge("needs-review").replace(">Needs review<", ">Jump<")} ` : ""}${escape(text)}</li>`).join("")}</ol></section>` : ""}
+    ${!findings.length && !navigation.length ? "<p>No steps were recorded.</p>" : ""}
+    ${pending.length ? `<section class="group"><h3>Checks that did not run</h3>${pending.map((check) => renderCheck(check, titles)).join("")}</section>` : ""}
+    <section class="group" id="${prefix}-coverage"><h3 tabindex="-1">Checkpoint coverage</h3>
+      ${manual ? `<p><strong>${manual} of ${coverage.length}</strong> checkpoints have no result yet. That is not a pass. They still need a person.</p>` : ""}
+      ${run.coverage ? `<p>${escape(run.coverage)}</p>` : ""}
+      ${coverage.length ? `<details><summary>All checkpoints (${coverage.length})</summary><table><caption>Checkpoint results</caption><thead><tr><th scope="col">Checkpoint</th><th scope="col">Result</th><th scope="col">Checks</th></tr></thead><tbody>${coverage.map(({ id, title, result, checks: total }) => `<tr><th scope="row">${escape(id)} ${escape(title)}</th><td>${badge(result)}</td><td>${escape(total)}</td></tr>`).join("")}</tbody></table></details>` : ""}
+      ${run.review?.length ? `<details><summary>Other items to review (${run.review.length})</summary><ul>${run.review.map(({ id, help, count, targets }) => `<li><strong>${escape(id)}</strong> ${escape(help)} (${escape(count)})${targets?.length ? `<pre tabindex="0" role="region" aria-label="Details for ${escape(id)}">${json(targets)}</pre>` : ""}</li>`).join("")}</ul></details>` : ""}
+    </section>
   </section>`;
+  return { body, contents, prefix, results: [...findings.map(({ result }) => result), ...others.map(({ result }) => result)] };
 }
 
 const styles = `
-:root{color-scheme:light dark;--page:#f1f5f8;--panel:#fff;--ink:#17252d;--muted:#4c5d69;--line:#ccd8de;--accent:#005a64;--tint:#e5f1f2}
-*{box-sizing:border-box}body{margin:0;background:var(--page);color:var(--ink);font:16px/1.55 system-ui,sans-serif}
-main{width:min(100% - 2rem,70rem);margin:2rem auto 4rem}h1,h2,h3,p{margin-block:0 .7rem}h1{font-size:clamp(1.9rem,5vw,3.1rem);line-height:1.1}h2{font-size:1.45rem}h3{margin-top:1.25rem;font-size:1.12rem}
-header,.run{padding:clamp(1rem,4vw,2rem);background:var(--panel);border:1px solid var(--line);border-radius:12px;margin-bottom:1rem}
-.meta,.duration,figcaption{color:var(--muted)}button,.actions a{background:var(--tint);color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:.5rem .75rem;font:inherit;cursor:pointer}
-button:focus-visible,summary:focus-visible,.actions a:focus-visible{outline:3px solid var(--accent);outline-offset:3px}.actions{display:flex;flex-wrap:wrap;gap:.55rem;margin-top:1rem}
-table{width:100%;border-collapse:collapse;text-align:left}caption{text-align:left;font-weight:700;margin-bottom:.3rem}th,td{border-bottom:1px solid var(--line);padding:.55rem .35rem;vertical-align:top}
-dl{display:grid;grid-template-columns:max-content 1fr;gap:.2rem .8rem}dt{font-weight:650}dd{margin:0;overflow-wrap:anywhere}.navigation{padding-left:1.4rem}
-.step{margin:.55rem 0;padding:.6rem;border:1px solid var(--line);border-radius:6px}.step summary{cursor:pointer}.step[open],.step details[open] summary{margin-bottom:.5rem}.duration{font-size:.875rem}
-.badge{display:inline-block;color:var(--ink);background:var(--tint);border:1px solid var(--line);border-radius:.3rem;padding:0 .35rem;font-size:.875rem;margin-right:.25rem}.badge.fail,.badge.runner-error{border-color:#ad5436;font-weight:700}.badge.pass{border-color:#387b54}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--page);padding:.55rem;margin:.3rem 0 .7rem;font-size:.84rem}.check p{margin-bottom:.25rem}figure{margin:.7rem 0 0}img{width:auto;max-width:100%;height:auto;border:1px solid var(--line)}
-@media(prefers-color-scheme:dark){:root{--page:#0e1b23;--panel:#15252f;--ink:#eef5f7;--muted:#b6c8d2;--line:#39515f;--accent:#77d4d6;--tint:#24414a}}
-@media print{.actions{display:none}body,header,.run{background:#fff;color:#000}main{width:100%;margin:0}figure{break-inside:avoid}}
+:root{color-scheme:light dark;--page:#f4f6f8;--panel:#fff;--ink:#18242c;--muted:#50616d;--line:#d5dde3;--accent:#075985;--soft:#eef2f5;
+--fail:#d01c1c;--fail-bg:#fdecec;--fail-ink:#8f1010;--pass:#16873e;--pass-bg:#e6f5eb;--pass-ink:#0c5a28;--warn:#d68900;--warn-bg:#fdf3df;--warn-ink:#704700;--info:#2563be;--info-bg:#e8effb;--info-ink:#1b4480}
+@media(prefers-color-scheme:dark){:root{--page:#0f171d;--panel:#18232b;--ink:#edf3f6;--muted:#a9bac5;--line:#33444f;--accent:#7cc4ee;--soft:#22303a;
+--fail-bg:#431a1c;--fail-ink:#ffc2c2;--pass-bg:#143622;--pass-ink:#aee8c2;--warn-bg:#3d2d0c;--warn-ink:#ffdc96;--info-bg:#1a2f4f;--info-ink:#bcd5ff}}
+*{box-sizing:border-box}html{scroll-padding-top:1rem}body{margin:0;background:var(--page);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+h1,h2,h3,h4,h5,p,ul,ol,dl,figure{margin:0}a{color:var(--accent)}code,pre{font-family:ui-monospace,monospace;font-size:.82rem}code{overflow-wrap:anywhere}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}[hidden]{display:none!important}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.skip{position:absolute;left:1rem;top:-5rem;background:var(--panel);padding:.6rem 1rem;z-index:2}.skip:focus{top:1rem}
+.top{background:var(--panel);border-bottom:1px solid var(--line);padding:1.5rem clamp(1rem,4vw,2.5rem)}.top h1{font-size:1.7rem;line-height:1.2}
+.actions{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1rem}button,.actions a{font:inherit;font-size:.9rem;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:6px;padding:.45rem .8rem;cursor:pointer;text-decoration:none}
+button:hover,.actions a:hover{border-color:var(--accent)}
+.layout{display:grid;grid-template-columns:17rem minmax(0,1fr);gap:2rem;padding:1.5rem clamp(1rem,4vw,2.5rem) 4rem;max-width:94rem;margin:auto}
+.side{position:sticky;top:1rem;align-self:start;max-height:calc(100vh - 2rem);overflow:auto;padding:3px}.side h2{font-size:.95rem;margin:1.25rem 0 .4rem}.side h2:first-child{margin-top:0}
+.filters{display:grid;gap:.3rem}.filters button{display:flex;justify-content:space-between;text-align:left;border-left:5px solid var(--line);background:var(--panel)}
+.filters button[aria-pressed=true]{background:var(--info-bg);color:var(--info-ink);font-weight:650;border-color:var(--info)}
+.filters [data-filter=fail]{border-left-color:var(--fail)}.filters [data-filter=pass]{border-left-color:var(--pass)}.filters :is([data-filter=needs-review],[data-filter=advisory],[data-filter=blocked],[data-filter=inconclusive]){border-left-color:var(--warn)}.filters [data-filter=observed]{border-left-color:var(--info)}
+.search{display:block;font-size:.9rem;margin-top:.9rem}.search input{display:block;width:100%;margin-top:.25rem;font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--muted);border-radius:6px;padding:.4rem .6rem}
+#shown{font-size:.875rem;color:var(--muted);margin-top:.5rem}.contents{list-style:none;padding:0;font-size:.9rem}.contents a{display:flex;justify-content:space-between;gap:.5rem;padding:.3rem .5rem;border-radius:5px;text-decoration:none;color:var(--ink)}.contents a:hover{background:var(--soft);text-decoration:underline}
+.run+.run{margin-top:3rem;padding-top:2rem;border-top:2px solid var(--line)}.run-head h2{display:inline;font-size:1.4rem;margin-right:.4rem}.meta,.quiet,.no-image,figcaption{color:var(--muted);font-size:.9rem}.meta{margin-top:.3rem;overflow-wrap:anywhere}
+.group{margin-top:2rem}.group>h3{font-size:1.15rem;margin-bottom:.7rem}.group>p{margin-bottom:.6rem;max-width:75ch}
+.rule{background:var(--panel);border:1px solid var(--line);border-radius:10px;margin-bottom:1rem;overflow:hidden}.rule>header{padding:1rem 1.2rem .8rem}.rule h4{font-size:1.02rem}
+.tags{display:flex;flex-wrap:wrap;gap:.3rem .9rem;align-items:center;font-size:.875rem;color:var(--muted);margin-top:.3rem}
+.severity{font-weight:650;color:var(--ink)}.severity.Critical,.severity.Serious{color:var(--fail-ink)}
+.guidance{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:.8rem 2rem;background:var(--soft);padding:.9rem 1.2rem;font-size:.94rem}.guidance h5{font-size:.94rem;margin-bottom:.2rem}.guidance :is(ol,ul){padding-left:1.2rem}
+.instances,.journey,.stops{list-style:none;padding:0}.instance,.step{display:grid;grid-template-columns:minmax(0,16rem) minmax(0,1fr);gap:1.2rem;padding:1rem 1.2rem;border-top:1px solid var(--line)}
+.journey{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}.step:first-child{border-top:0}
+.element{display:flex;align-items:flex-start}.element img{display:block;max-width:100%;max-height:13rem;border-radius:3px}.element.wide{grid-column:1/-1}.element.wide+.facts{grid-column:1/-1}.viewport{margin-top:.8rem}.viewport img{max-width:100%;border:1px solid var(--line)}
+.facts{display:grid;gap:.45rem;align-content:start;min-width:0}.facts ul{padding-left:1.2rem;font-size:.94rem}.summary{overflow-wrap:anywhere}.where{font-size:.9rem}.where>span{color:var(--muted);margin-right:.2rem}
+.where code{background:var(--soft);border-radius:4px;padding:.05rem .3rem}
+.badge{display:inline-block;font-size:.8rem;font-weight:650;border-radius:4px;padding:.05rem .45rem;margin-right:.25rem;background:var(--soft);color:var(--ink)}
+.badge:is(.fail,.runner-error){background:var(--fail-bg);color:var(--fail-ink)}.badge.pass{background:var(--pass-bg);color:var(--pass-ink)}.badge:is(.needs-review,.advisory,.blocked,.inconclusive,.manual-required,.incomplete){background:var(--warn-bg);color:var(--warn-ink)}.badge:is(.observed,.scan-complete,.browser-only){background:var(--info-bg);color:var(--info-ink)}
+summary{cursor:pointer;font-size:.9rem;color:var(--accent);width:fit-content;max-width:100%;padding:.15rem 0}.more>summary{margin:.6rem 1.2rem;font-weight:600}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);border-radius:6px;padding:.7rem;margin:.4rem 0;max-height:24rem;overflow:auto}
+.check{padding:.7rem 0;border-bottom:1px solid var(--line)}dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.2rem .9rem;font-size:.9rem;margin:.4rem 0}dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}
+.stops{display:grid;grid-template-columns:repeat(auto-fill,minmax(13rem,1fr));gap:.8rem}.stop{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:.8rem;font-size:.9rem;overflow-wrap:anywhere}.stop .element{height:7rem;align-items:center;margin-bottom:.5rem}.stop .element img{max-height:7rem}
+.heard{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:1rem 1.2rem 1rem 3.4rem;font-size:.94rem}.heard li{padding:.15rem 0;overflow-wrap:anywhere}.alert{background:var(--fail-bg);color:var(--fail-ink);border-radius:8px;padding:.8rem 1rem;margin-top:.8rem}.alert h3{font-size:1rem}.alert ul{padding-left:1.2rem}
+table{width:100%;border-collapse:collapse;text-align:left;font-size:.92rem;background:var(--panel)}caption{text-align:left;font-weight:650;padding:.5rem 0}th,td{border-bottom:1px solid var(--line);padding:.45rem .6rem;vertical-align:top}tbody th{font-weight:500}
+@media(max-width:62rem){.layout{grid-template-columns:minmax(0,1fr)}.side{position:static;max-height:none}.filters{display:flex;flex-wrap:wrap}.filters button{gap:.6rem}}
+@media(max-width:40rem){.instance,.step{grid-template-columns:minmax(0,1fr)}dl{grid-template-columns:1fr}dd{margin-bottom:.4rem}}
+@media print{.actions,.side,.skip{display:none}.layout{display:block;padding:0}body,.rule{background:#fff;color:#000}.instance,.step{break-inside:avoid}pre{max-height:none}}
 `;
 
 const client = `
@@ -92,8 +253,41 @@ function download(name, content, type) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-document.querySelector('#export-html').addEventListener('click', () =>
-  download('accessibility-report.html', '<!doctype html>' + document.documentElement.outerHTML, 'text/html'));
+const cards = [...document.querySelectorAll('li[data-result]')];
+const filters = [...document.querySelectorAll('[data-filter]')];
+const search = document.querySelector('#search');
+let chosen = 'all';
+function apply() {
+  const wanted = search.value.trim().toLowerCase();
+  let shown = 0;
+  for (const card of cards) {
+    const context = card.closest('.rule')?.querySelector('header').textContent ?? '';
+    const group = card.closest('.group').querySelector('h3').textContent;
+    const matches = (chosen === 'all' || card.dataset.result === chosen)
+      && (!wanted || (card.textContent + context + group).toLowerCase().includes(wanted));
+    card.hidden = !matches;
+    if (matches) shown++;
+  }
+  const filtering = chosen !== 'all' || wanted !== '';
+  for (const box of document.querySelectorAll('.more, .rule, .group')) {
+    const inside = [...box.querySelectorAll('li[data-result]')];
+    box.hidden = filtering && !inside.some(card => !card.hidden);
+    if (box.matches('.more')) box.open = filtering && !box.hidden;
+  }
+  for (const link of document.querySelectorAll('.contents a')) link.parentElement.hidden = document.querySelector(link.hash).hidden;
+  for (const button of filters) button.setAttribute('aria-pressed', String(button.dataset.filter === chosen));
+  document.querySelector('#shown').textContent = 'Showing ' + shown + ' of ' + cards.length;
+}
+for (const button of filters) button.addEventListener('click', () => { chosen = button.dataset.filter; apply(); });
+search.addEventListener('input', apply);
+for (const link of document.querySelectorAll('.contents a')) link.addEventListener('click', () =>
+  document.querySelector(link.hash).querySelector('h2, h3').focus({ preventScroll: true }));
+document.querySelector('#export-html').addEventListener('click', () => {
+  chosen = 'all';
+  search.value = '';
+  apply();
+  download('accessibility-report.html', '<!doctype html>' + document.documentElement.outerHTML, 'text/html');
+});
 document.querySelector('#export-json').addEventListener('click', () =>
   download('accessibility-evidence.json', document.querySelector('#evidence-json').textContent, 'application/json'));
 document.querySelector('#export-print').addEventListener('click', () => {
@@ -105,18 +299,30 @@ document.querySelector('#export-print').addEventListener('click', () => {
 `;
 
 export async function writeHtmlReport(output, entries, title = "Accessibility audit", { workbook } = {}) {
-  const body = await Promise.all(entries.map(renderRun));
+  const runs = await Promise.all(entries.map(renderRun));
   const evidence = entries.map(({ run }) => run);
   const excel = workbook ? (await readFile(workbook)).toString("base64") : null;
+  const bundle = workbook ? (await evidenceBundle(entries)).toString("base64") : null;
+  const results = runs.flatMap((run) => run.results);
+  const kinds = [...new Set(results)].sort((a, b) => rank(ranks, a) - rank(ranks, b));
+  const filter = (value, name, total) => `<button type="button" data-filter="${escape(value)}" aria-pressed="${value === "all"}"><span>${name}</span> <span>${total}</span></button>`;
+  const contents = runs.map(({ contents: items, prefix }, index) => `${runs.length > 1 ? `<h2><a href="#${prefix}">${escape(entries[index].run.case)}</a></h2>` : "<h2>Contents</h2>"}
+    <ul class="contents">${items.map(({ anchor, title: name, count }) => `<li><a href="#${anchor}"><span>${escape(name)}</span> <span>${count}</span></a></li>`).join("")}</ul>`).join("");
   await writeText(output, `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>${escape(title)}</title><style>${styles}</style></head>
-<body><main><header><h1>${escape(title)}</h1><p>${entries.length} recorded run${entries.length === 1 ? "" : "s"}</p>
+<body><a class="skip" href="#findings">Skip to the results</a>
+<header class="top"><h1>${escape(title)}</h1>
 <div class="actions"><button type="button" id="export-html">Download HTML</button><button type="button" id="export-json">Download JSON</button>
 ${excel ? `<a download="violations.xlsx" href="data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,${excel}">Download Excel</a>` : ""}
+${bundle ? `<a download="violations-with-screenshots.zip" href="data:application/zip;base64,${bundle}">Download Excel and screenshots</a>` : ""}
 <button type="button" id="export-print">Print / Save as PDF</button></div></header>
-${body.join("\n")}
+<div class="layout"><nav class="side" aria-label="Filter and contents"><h2 id="filter-title">Show</h2>
+<div class="filters" role="group" aria-labelledby="filter-title">${filter("all", "All results", results.length)}${kinds.map((kind) => filter(kind, resultName(kind), results.filter((result) => result === kind).length)).join("")}</div>
+<label class="search">Search results<input id="search" type="search" autocomplete="off"></label><p id="shown" role="status"></p>
+${contents}</nav>
+<main id="findings" tabindex="-1">${runs.map(({ body }) => body).join("\n")}</main></div>
 <script id="evidence-json" type="application/json">${JSON.stringify(evidence, null, 2).replaceAll("<", "\\u003c")}</script>
-<script>${client}</script></main></body></html>\n`);
+<script>${client}</script></body></html>\n`);
 }

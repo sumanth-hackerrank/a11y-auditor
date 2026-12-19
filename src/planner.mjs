@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { generateText, Output } from "ai";
 import { z } from "zod";
 import { keys, planSchema } from "./checkpoints.mjs";
@@ -20,6 +21,16 @@ const draftSchema = z.strictObject({
     status: z.strictObject({ target: z.string(), message: z.string() }).nullable(),
   })),
 });
+
+export function sourceDigest(description) {
+  return createHash("sha256").update(description).digest("hex");
+}
+
+export function approveDraft(plan, description) {
+  const { draft, ...approved } = planSchema.parse(plan);
+  if (!draft || draft.sourceSha256 !== sourceDigest(description)) throw new Error("The QA case does not match the draft's source.");
+  return planSchema.parse(approved);
+}
 
 export async function draftPlan({ model, description, catalog }) {
   const targets = catalogSchema.parse(catalog);
@@ -61,5 +72,5 @@ export async function draftPlan({ model, description, catalog }) {
     ...(control && { control: Object.fromEntries(Object.entries(control).filter(([, phrases]) => phrases.length > 0)) }),
     ...(status && { status: { selector: selector(status.target), message: status.message } }),
   }));
-  return planSchema.parse({ name: output.name, steps });
+  return planSchema.parse({ name: output.name, draft: { sourceSha256: sourceDigest(description) }, steps });
 }

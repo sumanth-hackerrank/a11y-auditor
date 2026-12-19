@@ -28,4 +28,14 @@ npm run suite -- --config cases/suite.json --role interviewer-demo --browser-onl
 
 A suite runs cases in separate browser sessions and writes an index with per-role results. Run native jobs sequentially within one desktop session because the screen reader and keyboard are shared. The bundled role examples exercise the same local fixture.
 
-Exit codes are 0 for pass or a successful browser-only run, 1 for an observed checkpoint failure, and 2 for an invalid input or runner error. A native capture probe must pass before speech can count as evidence.
+Exit codes are 0 for a pass within the required scope or a successful browser-only run, 1 for an observed checkpoint failure, and 2 for incomplete coverage, invalid input, or a runner error. A native capture probe runs for each case and is repeated after uncertain speech evidence. Sampled speech that cannot establish an announcement is inconclusive.
+
+Choose `--browser chromium`, `--browser firefox`, or `--browser webkit` and install that Playwright browser first. Playwright WebKit is a separate browser build from Safari. Verify each reader/browser pairing on its intended runner.
+
+Adjust `--focus-ms`, `--settle-ms`, `--speech-ms`, `--status-ms`, or `--ready-ms` for the application and runner. A lost or unstable target prevents dependent keypresses. Later checks are recorded as blocked.
+
+## Cookie notices and permissions
+
+Audits, discovery, and the interaction check accept cookie notices automatically so that the page behind them can be tested. Only a button in a notice about cookies is pressed. Terms of service and other agreements are left for you. The report says when a notice was accepted, because the notice itself is then untested. Use `--keep-cookies` to leave it open and test it.
+
+The tested site may also use the camera, microphone, location, and notifications. In Chromium the camera and microphone are simulated, and the location is fixed, so nothing real is recorded. Firefox and WebKit support fewer permissions and no simulated devices. Use `--deny-permissions` to test what people see when access is not granted.

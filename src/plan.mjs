@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { readJson, writeJson } from "./files.mjs";
-import { draftPlan } from "./planner.mjs";
+import { approveDraft, draftPlan } from "./planner.mjs";
 import { planSchema } from "./checkpoints.mjs";
 
 try {
@@ -12,14 +12,21 @@ try {
       output: { type: "string" },
       model: { type: "string" },
       validate: { type: "string" },
+      approve: { type: "string" },
     },
   });
   if (values.validate) {
-    if (values.input || values.catalog || values.output || values.model) {
+    if (values.input || values.catalog || values.output || values.model || values.approve) {
       throw new Error("Use --validate by itself to validate a saved plan.");
     }
     const plan = planSchema.parse(await readJson(values.validate));
     console.log(`Valid plan "${plan.name}" with ${plan.steps.length} steps.`);
+  } else if (values.approve) {
+    if (!values.input || !values.output || values.model || values.catalog) {
+      throw new Error("After checking each step against the QA case, supply --approve draft.json --input case.md --output plan.json.");
+    }
+    const result = approveDraft(await readJson(values.approve), await readFile(values.input, "utf8"));
+    console.log(`Saved reviewed plan ${await writeJson(values.output, result)}`);
   } else {
     const model = values.model ?? process.env.A11Y_PLAN_MODEL;
     if (!values.input || !values.catalog || !values.output || !model) {

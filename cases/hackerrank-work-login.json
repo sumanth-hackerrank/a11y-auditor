@@ -1,46 +1,141 @@
 {
   "name": "HackerRank Work login keyboard and screen reader checks",
-  "tags": ["signed-out", "login"],
+  "tags": [
+    "signed-out",
+    "login"
+  ],
   "steps": [
     {
       "key": "Tab",
       "focus": "#rememberMe",
       "control": {
-        "name": ["Remember me"],
-        "role": ["checkbox", "check box", "tickbox", "tick box"]
+        "name": [
+          "Remember me"
+        ],
+        "role": [
+          "checkbox",
+          "check box",
+          "tickbox",
+          "tick box"
+        ],
+        "semantics": {
+          "role": "checkbox",
+          "name": "Remember me"
+        }
       }
     },
     {
       "key": "Space",
       "focus": "#rememberMe",
       "control": {
-        "state": ["checked", "selected", "ticked"],
-        "reject": ["not checked", "unchecked", "not selected", "unselected", "not ticked", "unticked"]
+        "state": [
+          "checked",
+          "selected",
+          "ticked"
+        ],
+        "reject": [
+          "not checked",
+          "unchecked",
+          "not selected",
+          "unselected",
+          "not ticked",
+          "unticked"
+        ],
+        "semantics": {
+          "role": "checkbox",
+          "name": "Remember me",
+          "checked": true
+        }
       }
     },
     {
       "key": "Shift+Tab",
       "focus": "#input-email",
-      "control": { "name": ["Email"], "role": ["edit", "edit text", "text field", "text entry area", "textbox"] }
+      "control": {
+        "name": [
+          "Email"
+        ],
+        "role": [
+          "edit",
+          "edit text",
+          "text field",
+          "text entry area",
+          "textbox",
+          "work email email"
+        ],
+        "semantics": {
+          "role": "textbox",
+          "name": "Email"
+        }
+      }
     },
-    { "key": "Tab", "focus": "#rememberMe" },
+    {
+      "key": "Tab",
+      "focus": "#rememberMe"
+    },
     {
       "key": "Tab",
       "focus": "main button[type=submit]",
-      "control": { "name": ["Next"], "role": ["button"] }
+      "control": {
+        "name": [
+          "Next"
+        ],
+        "role": [
+          "button"
+        ],
+        "semantics": {
+          "role": "button",
+          "name": "Next"
+        }
+      }
     },
     {
       "key": "Tab",
-      "control": { "name": ["Continue with Google"], "role": ["button"] }
+      "control": {
+        "name": [
+          "Continue with Google"
+        ],
+        "role": [
+          "button"
+        ],
+        "semantics": {
+          "role": "button",
+          "name": "Continue with Google"
+        }
+      },
+      "focus": "main button:has-text(\"Continue with Google\")"
     },
     {
       "key": "Tab",
-      "control": { "name": ["Continue with Microsoft"], "role": ["button"] }
+      "control": {
+        "name": [
+          "Continue with Microsoft"
+        ],
+        "role": [
+          "button"
+        ],
+        "semantics": {
+          "role": "button",
+          "name": "Microsoft Continue with Microsoft"
+        }
+      },
+      "focus": "main button:has-text(\"Continue with Microsoft\")"
     },
     {
       "key": "Tab",
       "focus": "a[href='https://www.hackerrank.com/work/free-trial/']",
-      "control": { "name": ["Sign Up for a Free Trial"], "role": ["link"] }
+      "control": {
+        "name": [
+          "Sign Up for a Free Trial"
+        ],
+        "role": [
+          "link"
+        ],
+        "semantics": {
+          "role": "link",
+          "name": "Sign Up for a Free Trial"
+        }
+      }
     }
   ]
 }

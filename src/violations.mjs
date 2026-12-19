@@ -10,7 +10,7 @@ export const headers = [
   "Created At", "Screenshot URL", "Fixed At", "Fixed By", "Issue Type", "Comments",
 ];
 
-const widths = [14, 40, 42, 40, 14, 14, 17, 10, 22, 54, 44, 29, 23, 30, 29, 23, 23, 24, 23, 20, 16, 32];
+const widths = [14, 40, 42, 40, 14, 14, 17, 10, 22, 54, 44, 29, 23, 30, 29, 23, 23, 24, 23, 20, 16, 60];
 const dateFormat = 'yyyy-mm-dd hh:mm:ss "UTC"';
 const rules = new Map(Object.values(checkpoints).map((rule) => [rule.id, rule]));
 
@@ -26,14 +26,15 @@ function webLink(value, display) {
 }
 
 function screenshotLink(run, step, source, exportPath) {
-  if (!step?.screenshot) return null;
+  const image = step?.screenshot ?? step?.elementScreenshot;
+  if (!image) return null;
   if (run.artifactBaseUrl) {
     const root = new URL(run.artifactBaseUrl);
-    const url = new URL(step.screenshot.split("/").map(encodeURIComponent).join("/"), root);
+    const url = new URL(image.split("/").map(encodeURIComponent).join("/"), root);
     return webLink(url.href, "Open screenshot");
   }
   const knownDirectory = dirname(resolve(source));
-  const file = resolve(knownDirectory, step.screenshot);
+  const file = resolve(knownDirectory, image);
   if (!file.startsWith(knownDirectory + sep) || !file.endsWith(".png")) return null;
   const href = relative(dirname(resolve(exportPath)), file).split(sep).map(encodeURIComponent).join("/");
   return { text: "Open screenshot", hyperlink: href };
@@ -55,7 +56,12 @@ function issueSummary(check) {
   return `Step ${check.step}, ${check.key}. Expected ${display(check.expected)}. Announcements: ${measured}.${message}`;
 }
 
-export async function writeViolations(output, entries) {
+function fixSteps({ fix, verify, checkpoint }) {
+  if (!fix) return checkpoint ? `Deque checkpoint ${checkpoint}` : null;
+  return [`Deque checkpoint ${checkpoint}`, "Fix", ...fix.map((step, index) => `${index + 1}. ${step}`), "Verify", ...verify].join("\n");
+}
+
+export async function writeViolations(output, entries, { buffer = false, links } = {}) {
   const path = resolve(output);
   const workbook = await XlsxPopulate.fromBlankAsync();
   const sheet = workbook.sheet(0).name("Violations").freezePanes(1, 1);
@@ -69,7 +75,7 @@ export async function writeViolations(output, entries) {
 
   for (const { run, source } of entries) {
     for (const check of run.checks ?? []) {
-      if (check.result !== "fail") continue;
+      if (!["fail", "advisory", "needs-review"].includes(check.result)) continue;
       const rule = rules.get(check.id) ?? check.rule;
       if (!rule) continue;
       const step = run.navigation?.find((entry) => entry.number === check.step);
@@ -79,12 +85,14 @@ export async function writeViolations(output, entries) {
       rowNumber++;
       const values = [
         rule.id, rule.description, rule.help, webLink(rule.url), run.impact?.[rule.id] ?? rule.severity,
-        "No", "No", null, check.selector ?? null, issueSummary(check), check.sourceCode ?? null,
+        "No", check.result === "needs-review" ? "Yes" : "No", null, check.selector ?? null, issueSummary(check), check.sourceCode ?? null,
         [...rule.tags, ...(run.tags ?? []), ...(run.role ? [run.role] : [])].join(", "),
         detectedBy, run.case, webLink(run.target), webLink(run.shareUrl),
         Number.isNaN(created.valueOf()) ? null : created.valueOf() / 86400000 + 25569,
-        screenshotLink(run, step, source, output),
-        null, null, check.issueType ?? "Violation", null,
+        links ? (links.has(`${source}\0${step?.number}`)
+          ? { text: "Open screenshot", hyperlink: links.get(`${source}\0${step.number}`) } : null)
+          : screenshotLink(run, step, source, output),
+        null, null, check.issueType ?? "Violation", fixSteps(check),
       ];
       sheet.row(rowNumber).height(64);
       sheet.range(`A${rowNumber}:V${rowNumber}`).style({
@@ -109,6 +117,7 @@ export async function writeViolations(output, entries) {
     showErrorMessage: true, errorTitle: "Invalid impact", error: "Select an impact from the list.",
   });
 
+  if (buffer) return workbook.outputAsync();
   await mkdir(dirname(path), { recursive: true });
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {
