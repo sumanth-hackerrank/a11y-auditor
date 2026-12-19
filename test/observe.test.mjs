@@ -29,3 +29,15 @@ test("silence before any speech does not end listening early, and a match ends i
   assert.equal(heard.matches, true);
   assert.ok(second.now() <= 250);
 });
+
+test("a status step keeps listening until its message is on the page, so a late announcement is heard", async () => {
+  const { now, wait } = clock();
+  // "Saving" is spoken at once; the message appears at 2.5 s and is announced at 3 s.
+  const read = () => (now() >= 3000 ? ["Saving", "Saved your search"] : ["Saving"]);
+  const result = await observe(read, (phrases) => phrases.includes("Saved your search"), 8000, { quietMs: 2000, now, wait, ready: async () => now() >= 2500 });
+  assert.equal(result.matches, true, `stopped at ${now()} ms before the message was spoken`);
+  const second = clock();
+  const never = await observe(() => ["Saving"], () => false, 8000, { quietMs: 2000, now: second.now, wait: second.wait, ready: async () => second.now() >= 2500 });
+  assert.equal(never.settledEarly, true);
+  assert.ok(second.now() >= 4500 && second.now() < 5000, `waited 2 s after the message appeared, stopped at ${second.now()} ms`);
+});
