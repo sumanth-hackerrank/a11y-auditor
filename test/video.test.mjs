@@ -31,4 +31,5 @@ test("captions carry what was heard at each step, and chapters name each step", 
   const vtt = webVtt([{ start: 0, end: 1500, text: "a --> b\n\nc" }, { start: 5, end: 5, text: "empty" }]);
   assert.match(vtt, /^WEBVTT\n\n1\n00:00:00\.000 --> 00:00:01\.500\na → b\nc\n$/);
   assert.equal(clock(3723004), "01:02:03.004");
+  assert.match(webVtt([{ start: 0, end: 1000, text: "<b> & a < b" }]), /\n&lt;b&gt; &amp; a &lt; b\n$/, "markup characters are escaped");
 });

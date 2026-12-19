@@ -24,12 +24,15 @@ export function seeded(seed) {
 const weights = [["Tab", 34], ["Shift+Tab", 8], ["Enter", 16], ["Space", 8], ["Escape", 12], ["ArrowDown", 8], ["ArrowUp", 5], ["ArrowRight", 5], ["ArrowLeft", 4]];
 
 export function pickKey(random, { somethingOpen = false, fresh = false } = {}) {
+  // Three draws on every press, used or not, so a timing difference in the page never shifts the
+  // rest of the run: the same seed always replays the same random numbers per press.
+  const [first, second, third] = [random(), random(), random()];
   // A control that has never been pressed is pressed more often, so the walk reaches new states.
-  if (fresh && random() < 0.5) return random() < 0.75 ? "Enter" : "Space";
+  if (fresh && first < 0.5) return second < 0.75 ? "Enter" : "Space";
   // With something open, Escape is tried often, because that is where Escape bugs hide.
-  if (somethingOpen && random() < 0.4) return "Escape";
+  if (somethingOpen && second < 0.4) return "Escape";
   const total = weights.reduce((sum, [, weight]) => sum + weight, 0);
-  let roll = random() * total;
+  let roll = third * total;
   for (const [key, weight] of weights) if ((roll -= weight) < 0) return key;
   return "Tab";
 }
@@ -48,15 +51,29 @@ function snapshot() {
     return window.__explorerIds.get(element);
   };
   const dialogs = [...document.querySelectorAll("dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true]")].filter(shown).map(idOf);
-  const expanded = [...document.querySelectorAll("[aria-expanded=true]")].filter(shown).map(idOf);
+  // Only popups are expected to close on Escape (menus, listboxes, comboboxes), not accordions or
+  // disclosures, and only while focus is on the control or inside what it opened.
+  const popup = (element) => {
+    const controlled = (element.getAttribute("aria-controls") ?? "").split(/\s+/).filter(Boolean).map((id) => document.getElementById(id)).filter(Boolean);
+    const kind = (element.getAttribute("aria-haspopup") ?? "false") !== "false" || element.getAttribute("role") === "combobox"
+      || controlled.some((target) => /^(?:menu|listbox|tree|grid|dialog)$/.test(target.getAttribute("role") ?? ""));
+    const near = active && (active === element || controlled.some((target) => target.contains(active)) || element.parentElement?.contains(active));
+    return kind && near;
+  };
+  const expanded = [...document.querySelectorAll("[aria-expanded=true]")].filter(shown).filter(popup).map(idOf);
+  const modal = [...document.querySelectorAll("dialog[open],[aria-modal=true]")].filter(shown).some((element) => element.getAttribute("aria-modal") === "true" || element.matches(":modal"));
   const box = active?.getBoundingClientRect();
   const name = active ? (active.getAttribute("aria-label") || active.innerText || active.value || active.title || "").replace(/\s+/g, " ").trim().slice(0, 60) : "";
   return {
     active: idOf(active), name, tag: active?.localName ?? null,
     href: active?.matches?.("a[href]") ? active.getAttribute("href") : null,
     pressable: Boolean(active?.matches?.("button,summary,[role=button],[role=menuitem],[role=tab],[aria-haspopup],[aria-expanded],a[href^='#']")),
-    invisible: Boolean(active && (!shown(active) || box.width < 1 || box.height < 1)),
-    dialogs, expanded,
+    // The same exemptions as the keyboard check: a visible label stands in for a hidden native
+    // checkbox, radio, or file input.
+    invisible: Boolean(active && (!shown(active) || box.width < 1 || box.height < 1)
+      && !/^(?:checkbox|radio|file)$/.test(active.type ?? "")
+      && ![...active.labels ?? []].some((label) => shown(label) && label.getBoundingClientRect().width > 1)),
+    dialogs, expanded, modal,
     insideDialog: Boolean(active?.closest("dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true]")),
     connected: (id) => window.__explorerElements?.get(id)?.isConnected ?? false,
   };
@@ -73,10 +90,13 @@ async function state(page) {
 const describe = (page, id) => page.evaluate((key) => {
   const element = window.__explorerElements?.get(key);
   if (!element?.isConnected) return { targets: [], html: "", computed: null };
+  window.axe.teardown?.();
   window.axe.setup(document);
-  const result = { targets: [window.axe.utils.getSelector(element)], html: element.cloneNode(false).outerHTML.slice(0, 1200), computed: { name: window.axe.commons.text.accessibleText(element), role: window.axe.commons.aria.getRole(element) } };
-  window.axe.teardown();
-  return result;
+  try {
+    return { targets: [window.axe.utils.getSelector(element)], html: element.cloneNode(false).outerHTML.slice(0, 1200), computed: { name: window.axe.commons.text.accessibleText(element), role: window.axe.commons.aria.getRole(element) } };
+  } finally {
+    window.axe.teardown();
+  }
 }, id);
 
 export async function explore(browser, { url, ready, storageState, presses = 100, seed = 1, record }) {
@@ -111,7 +131,7 @@ export async function explore(browser, { url, ready, storageState, presses = 100
     const add = async (rule, id, summary) => {
       if (findings.has(`${rule}:${id}`)) return;
       const facts = await describe(page, id);
-      const finding = { rule, summary: `${summary} Keys from the start (seed ${seed}): ${keys.slice(-12).join(", ")}.`, count: 1, frame: page.mainFrame(), foundBy: "Keyboard explorer", ...facts, sequence: [...keys] };
+      const finding = { rule, summary: `${summary} ${keys.length > 12 ? `Last 12 of ${keys.length} keys` : "Keys from the start"} (seed ${seed}): ${keys.slice(-12).join(", ")}.`, count: 1, frame: page.mainFrame(), foundBy: "Keyboard explorer", ...facts, sequence: [...keys] };
       findings.set(`${rule}:${id}`, finding);
       await record?.(page, finding);
     };
@@ -142,7 +162,7 @@ export async function explore(browser, { url, ready, storageState, presses = 100
         if (openerThere && now.active !== opener) await add("kb-focus-return", opener, `After the dialog closed with ${key}, focus went to ${now.active ? `"${now.name || now.tag}"` : "the page"} instead of back to the control that opened it.`);
         opener = null;
       }
-      if (key === "Escape" && before.dialogs.length && !closed.length && after.dialogs.length) {
+      if (key === "Escape" && before.dialogs.length && (before.insideDialog || before.modal) && !closed.length && after.dialogs.length) {
         await add("kb-escape", before.dialogs[0], "Escape did not close the open dialog.");
       }
       if (key === "Escape" && before.expanded.length && !before.dialogs.length) {
@@ -153,7 +173,9 @@ export async function explore(browser, { url, ready, storageState, presses = 100
         const gone = !await page.evaluate((id) => window.__explorerElements?.get(id)?.isConnected ?? false, before.active);
         if (gone) await add("kb-focus-lost", before.active, `Pressing ${key} on "${before.name || before.tag}" removed it, and focus was lost.`);
       }
-      if (after.active && after.invisible) await add("kb-focus-hidden", after.active, `After ${key}, focus is on "${after.name || after.tag}", which cannot be seen.`);
+      // A skip link can fade or slide in after it receives focus, as the keyboard check allows for.
+      if (after.active && after.invisible) await page.waitForTimeout(600);
+      if (after.active && after.invisible && (await state(page)).invisible) await add("kb-focus-hidden", after.active, `After ${key}, focus is on "${after.name || after.tag}", which cannot be seen.`);
       before = after;
     }
     return { presses, seed, findings: [...findings.values()], blocked };

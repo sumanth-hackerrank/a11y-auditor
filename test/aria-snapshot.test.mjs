@@ -21,3 +21,10 @@ test("a saved tree checked out with Windows line endings still matches", async (
   await writeFile(file, `${tree.replace(/\n/g, "\r\n")}\r\n`);
   assert.deepEqual((await checkAriaSnapshot(page, file)).changes, []);
 });
+
+test("tree baseline names stay apart for pages that differ by query string or punctuation", async () => {
+  const { baselineName } = await import("../src/auto.mjs");
+  const names = ["https://x.test/a/b", "https://x.test/a_b", "https://x.test/a/b?page=2", "https://x.test/"].map((url) => baselineName(new URL(url)));
+  assert.equal(new Set(names).size, names.length);
+  assert.match(names[3], /^home-[0-9a-f]{8}\.yml$/);
+});
