@@ -175,7 +175,7 @@ async function renderRun({ run, source }, index, history = []) {
   const checksAt = (step) => checks.filter((check) => check.step === step.number && !check.rule);
   const pending = checks.filter((check) => !check.rule && !steps.has(check.step));
   const trend = trendChart(history.filter((entry) => entry.case === run.case && entry.reader === (run.screenReader ?? "browser-only")));
-  const lists = run.quickNav;
+  const lists = run.quickNav && typeof run.quickNav === "object" ? run.quickNav : null;
   const listTable = (caption, rows, headers) => rows.length ? `<details><summary>${escape(caption)} (${rows.length})</summary><table><caption>${escape(caption)}</caption><thead><tr>${headers.map((name) => `<th scope="col">${escape(name)}</th>`).join("")}</tr></thead><tbody>${rows.slice(0, 200).map((row) => `<tr>${row.map((cell) => `<td>${escape(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table></details>` : `<p>${escape(caption)}: none.</p>`;
   const quickNav = lists ? `<section class="group" id="${prefix}-lists"><h3 tabindex="-1">Screen reader lists</h3><p class="quiet">What VoiceOver's rotor and NVDA's elements list show for this page, out of context.</p>
     ${listTable("Headings", lists.headings.map((item) => [`Level ${item.level}`, item.text || "(empty)"]), ["Level", "Text"])}
