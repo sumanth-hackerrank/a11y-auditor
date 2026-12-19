@@ -72,7 +72,9 @@ jobs:
       - if: matrix.browser == 'chromium'
         run: npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
       - if: runner.os != 'Linux'
-        run: npx guidepup setup --ci
+        # The macOS runner sometimes refuses the first try at its system settings, so try three times.
+        shell: bash
+        run: for try in 1 2 3; do npx guidepup setup --ci && exit 0; echo "guidepup setup failed (try $try), retrying"; sleep 20; done; exit 1
       - if: runner.os == 'Windows'
         run: npx guidepup install nvda
       - name: Measure agreement with ARIA-AT human results

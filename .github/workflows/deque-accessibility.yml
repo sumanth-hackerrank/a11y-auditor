@@ -134,7 +134,10 @@ jobs:
           cache-dependency-path: package-lock.json
       - run: npm ci
       - run: npx playwright install chromium
-      - run: npx guidepup setup --ci
+      - name: Set up the screen reader
+        # The macOS runner sometimes refuses the first try at its system settings, so try three times.
+        shell: bash
+        run: for try in 1 2 3; do npx guidepup setup --ci && exit 0; echo "guidepup setup failed (try $try), retrying"; sleep 20; done; exit 1
       - if: runner.os == 'Windows'
         run: npx guidepup install nvda
       # The fixture checks run once per reader, on the first machine.
