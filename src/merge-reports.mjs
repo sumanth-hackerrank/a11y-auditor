@@ -1,7 +1,7 @@
 // Joins the suite reports from several CI shards into one HTML report, Excel workbook, and suite.json.
 //   node src/merge-reports.mjs --output results/merged shard-a/suite.json shard-b/suite.json
 import { readFile } from "node:fs/promises";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { writeJson } from "./files.mjs";
 import { writeHtmlReport } from "./reporting.mjs";
@@ -25,9 +25,10 @@ if (import.meta.main) {
       const summary = JSON.parse(await readFile(file, "utf8"));
       results.push(summary.result);
       for (const run of summary.runs) {
-        const source = resolve(dirname(file), run.evidence);
+        // Reports written on Windows use backslashes.
+        const source = resolve(dirname(file), run.evidence.replaceAll("\\", "/"));
         entries.push({ source, run: JSON.parse(await readFile(source, "utf8")) });
-        runs.push({ ...run, evidence: relative(resolve(values.output), source) });
+        runs.push({ ...run, evidence: relative(resolve(values.output), source).split(sep).join("/") });
       }
     }
     const result = mergedResult(results);

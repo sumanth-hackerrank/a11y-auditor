@@ -161,8 +161,16 @@ export async function keyboardPass(page, { limit = 400 } = {}) {
   let end = "limit";
   let last = null;
   let still = 0;
+  // A page that has just loaded starts Tab at the lowest positive tabindex. Focusing an element at the top
+  // of the page, as startAtTop does, would skip those, so start there the way a fresh page would.
+  const positive = await page.evaluate(() => {
+    const ranked = [...document.querySelectorAll("[tabindex]")].filter((element) => element.tabIndex > 0 && element.checkVisibility())
+      .sort((a, b) => a.tabIndex - b.tabIndex);
+    ranked[0]?.focus();
+    return Boolean(ranked[0]);
+  });
   for (let press = 0; press < limit; press++) {
-    await page.keyboard.press("Tab");
+    if (press > 0 || !positive) await page.keyboard.press("Tab");
     if (page.url().split("#")[0] !== address.split("#")[0]) return { findings, stops, end: "page-changed", moved: last?.text ?? "the page" };
     const stop = await page.evaluate((selector) => window.__keyboard.stop(selector), controls);
     if (opened) {
@@ -177,6 +185,22 @@ export async function keyboardPass(page, { limit = 400 } = {}) {
       // Focus can take many steps inside a frame while the frame stays the same.
       if (stop.frame && still++ < 80) continue;
       if (last?.index !== stop.index) {
+        // Coming back to the first stop is the end of the page. Coming back to a later stop means Tab
+        // goes round a few controls and never reaches the rest: a trap, if Shift+Tab and Escape do not help.
+        const first = stops[0];
+        if (first && stop.index !== first.index && !stop.frame) {
+          const loop = stops.slice(stops.findIndex((item) => item.index === stop.index));
+          const leaves = async (keys) => {
+            for (const key of keys) await page.keyboard.press(key);
+            const now = (await page.evaluate((selector) => window.__keyboard.stop(selector), controls))?.index;
+            return !loop.some((item) => item.index === now);
+          };
+          if (!await leaves(["Escape", "Tab"]) && !await leaves(["Shift+Tab", "Shift+Tab", "Shift+Tab"])) {
+            await add("kb-trap", loop.map(({ index }) => index), `Tab goes round ${loop.slice(0, 4).map(({ text }) => `"${text || "unnamed"}"`).join(", ")} and never reaches the rest of the page, and Shift+Tab and Escape do not get out.`);
+            end = "stuck";
+            break;
+          }
+        }
         end = "cycle";
         break;
       }

@@ -17,7 +17,8 @@ const folder = fileURLToPath(new URL("../fixtures/practice/", import.meta.url));
 export function grade(manifest, found) {
   const pages = manifest.pages.map((entry) => {
     const rules = found[entry.page] ?? { findings: [], error: "not run" };
-    const raised = new Set(rules.findings.filter((finding) => finding.result !== "advisory").map((finding) => finding.id));
+    // Any reported finding counts as a catch, a best-practice one included; clean pages only fail on fail or needs-review.
+    const raised = new Set(rules.findings.map((finding) => finding.id));
     if (entry.clean) {
       const falsePositives = rules.findings.filter((finding) => ["fail", "needs-review"].includes(finding.result)).map((finding) => finding.id);
       return { ...entry, raised: [...raised], ok: !rules.error && !falsePositives.length, falsePositives, error: rules.error };

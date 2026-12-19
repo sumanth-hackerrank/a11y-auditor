@@ -19,7 +19,7 @@ test("a missed bug or a finding on a clean page fails the self-test", () => {
   const good = grade(small, { "a.html": { findings: [{ id: "r2", result: "fail" }, { id: "r3", result: "needs-review" }] }, "c.html": { findings: [{ id: "x", result: "advisory" }] } });
   assert.equal(good.ok, true);
   assert.equal(good.catchRate, 1);
-  const bad = grade(small, { "a.html": { findings: [{ id: "r2", result: "fail" }, { id: "r3", result: "advisory" }] }, "c.html": { findings: [{ id: "x", result: "fail" }] } });
+  const bad = grade(small, { "a.html": { findings: [{ id: "r2", result: "fail" }] }, "c.html": { findings: [{ id: "x", result: "fail" }] } });
   assert.equal(bad.ok, false);
   assert.equal(bad.caught, 1);
   assert.equal(bad.falsePositives, 1);

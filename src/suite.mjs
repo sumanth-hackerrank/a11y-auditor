@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
@@ -102,7 +102,7 @@ try {
     name: suite.name,
     result,
     runs: entries.map(({ source, run }) => ({
-      case: run.case, role: run.role, reader: run.screenReader, result: run.result, evidence: relative(resolve(values.output), source),
+      case: run.case, role: run.role, reader: run.screenReader, result: run.result, evidence: relative(resolve(values.output), source).split(sep).join("/"),
     })),
   });
   const htmlPath = join(values.output, "index.html");

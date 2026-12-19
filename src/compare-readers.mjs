@@ -56,7 +56,7 @@ async function loadRuns(file) {
   const value = JSON.parse(await readFile(file, "utf8"));
   if (!value.runs) return [value];
   // A suite summary: read each run it lists.
-  return Promise.all(value.runs.map(async (entry) => JSON.parse(await readFile(resolve(dirname(file), entry.evidence), "utf8"))));
+  return Promise.all(value.runs.map(async (entry) => JSON.parse(await readFile(resolve(dirname(file), entry.evidence.replaceAll("\\", "/")), "utf8"))));
 }
 
 if (import.meta.main) {

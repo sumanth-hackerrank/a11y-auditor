@@ -4,7 +4,7 @@
 <style>body{font:16px/1.5 system-ui,sans-serif;margin:0;color:#111;background:#fff}main,header,footer{padding:1rem 2rem}a{color:#0645ad}button,input{font:inherit}:focus-visible{outline:3px solid #0645ad;outline-offset:2px}</style>
 </head>
 <body>
-<main><h1>Saved searches</h1><p><button id="save" type="button">Save this search</button></p><div id="toast" class="toast" style="position:fixed;bottom:1rem;right:1rem;background:#222;color:#fff;padding:.5rem 1rem" hidden></div></main>
-<script>document.getElementById("save").onclick=()=>{const t=document.getElementById("toast");t.textContent="Search saved";t.hidden=false;};</script>
+<main><h1>Job details</h1><p><button id="copy" type="button">Copy link to this job</button></p><div id="toast" class="toast" style="position:fixed;bottom:1rem;right:1rem;background:#222;color:#fff;padding:.5rem 1rem" hidden></div></main>
+<script>document.getElementById("copy").onclick=()=>{const t=document.getElementById("toast");t.textContent="Link copied";t.hidden=false;};</script>
 </body>
 </html>
