@@ -30,4 +30,4 @@ Keep the live region in the page from the start, and change only its text.
 
 ## What the tool does
 
-With `--states`, discovery reports status wording that appears after an action outside a live region. An authored journey with a `status` step waits for VoiceOver to say the message. Only that confirms speech. NVDA has not been tested in this project yet.
+With `--states`, discovery reports status wording that appears after an action outside a live region. An authored journey with a `status` step waits for VoiceOver to say the message. Only that confirms speech. NVDA runs on the sample page in GitHub Actions. It has not been used on a real site yet.

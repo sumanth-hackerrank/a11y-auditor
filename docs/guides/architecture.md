@@ -18,7 +18,7 @@ flowchart TD
   end
   subgraph speech[Real screen readers]
     voiceover[VoiceOver through AppleScript]
-    nvda[NVDA through Guidepup, not tested yet]
+    nvda[NVDA through Guidepup, tested on the sample page only]
   end
   silent --> findings[Findings and screenshots]
   speech --> findings

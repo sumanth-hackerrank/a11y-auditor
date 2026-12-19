@@ -360,7 +360,9 @@ function collect() {
   const textElements = all("body *").filter((element) => exposed(element) && onScreen(element)
     && [...element.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && clean(child.data)));
   const sizes = new Map();
-  for (const element of textElements) {
+  // Buttons and menus often use a smaller size than the text people read.
+  const prose = textElements.filter((element) => !element.closest(controls));
+  for (const element of prose.length ? prose : textElements) {
     const size = parseFloat(getComputedStyle(element).fontSize);
     // Own text only: a container must not be credited with the text of its children.
     const own = [...element.childNodes].filter((child) => child.nodeType === Node.TEXT_NODE).map((child) => child.data).join(" ");

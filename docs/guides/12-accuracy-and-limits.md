@@ -32,4 +32,4 @@ These figures are from before the keyboard pass was added.
 
 ## What needs a person
 
-Whether text matches its image, whether names, headings, and titles are descriptive, whether a different reading order changes the meaning, captions and transcripts, color as the only cue, zoom and reflow, timing, gestures, and everything with NVDA.
+Whether text matches its image, whether names, headings, and titles are descriptive, whether a different reading order changes the meaning, captions and transcripts, color as the only cue, zoom and reflow, timing, and gestures. NVDA has passed only the sample page, so check real sites with it by hand.

@@ -50,7 +50,9 @@ try {
   await silent.close();
 }
 
-if (process.argv.includes("--native")) {
+const native = process.argv.includes("--native") && process.platform === "darwin";
+if (process.argv.includes("--native") && !native) console.log("Skipped the VoiceOver read-through, which needs macOS.");
+if (native) {
   const reader = await createReader("darwin", "applescript");
   const browser = await chromium.launch({ headless: false });
   const step = (text, style = "") => `<div style="${style}">${text}</div>`;
@@ -76,4 +78,4 @@ if (process.argv.includes("--native")) {
     await browser.close();
   }
 }
-console.log(`Verified reading order${process.argv.includes("--native") ? " with VoiceOver" : ""}.`);
+console.log(`Verified reading order${native ? " with VoiceOver" : ""}.`);

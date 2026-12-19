@@ -149,6 +149,10 @@ try {
   await single.evaluate(() => { document.querySelector("#host").attachShadow({ mode: "open" }).innerHTML = "<p>Shadow content</p>"; });
   const component = await scanSpeech(single);
   assert.deepEqual([component.skipped, component.findings.map(({ rule }) => rule)], [[], ["sr-label-in-name"]]);
+  // Many small buttons must not make ordinary text look large.
+  const toolbar = Array.from({ length: 80 }, (_, index) => `<button style="font-size:12px">Tool number ${index}</button>`).join("");
+  assert.deepEqual(await details(`<p>Reverse a list</p><p>Sort a list</p>${toolbar}`), [], "Button text does not set the normal text size");
+  assert.deepEqual(await details(`<p>Read the question before you start writing code.</p><div style="font-size:24px">Round one</div>${toolbar}`), ["sr-visual-heading needs-review"]);
   // Without a declared language, only a passage that differs from the rest of the page is worth reporting.
   assert.deepEqual(await markup("<p>Please treat this address as you would your password and do not share it with other people.</p>", ""), []);
   await single.setContent(`<html lang="en"><title>Pictures</title><img alt="Sale" width="80" height="40" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
