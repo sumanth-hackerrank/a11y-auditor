@@ -9,7 +9,7 @@ import { redactEvidence } from "./evidence.mjs";
 import { supportedUrl, writeJson } from "./files.mjs";
 import { findJumps } from "./order.mjs";
 import { writeHtmlReport } from "./reporting.mjs";
-import { createReader } from "./screen-readers.mjs";
+import { createReader, maximalPhrases } from "./screen-readers.mjs";
 import { speechLedger } from "./speech-rules.mjs";
 import { waitForQuietDom } from "./speech-scan.mjs";
 import { writeViolations } from "./violations.mjs";
@@ -41,7 +41,9 @@ function inBrowser(item) {
 
 // Everything a sighted person sees in the part that was read, but that VoiceOver never announced.
 // `heard` holds the spoken text of each item with the number of its element.
-export function silentItems({ heard, whole }) {
+export function silentItems({ heard, whole, positions = true }) {
+  // A reader without positions never located an element, so the list may not exist yet.
+  window.__readElements ??= [];
   const squashText = (value) => (value ?? "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
   const clean = (value) => (value ?? "").replace(/\s+/g, " ").trim();
   const controls = "a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=tab],[role=menuitem],[role=combobox],[role=textbox],[role=slider]";
@@ -122,6 +124,10 @@ export function silentItems({ heard, whole }) {
       if (squashText(element.innerText) !== part) return false;
       // A badge such as "3" must be spoken with the item it belongs to, not just somewhere on the page.
       const near = element.closest(controls) ?? element.parentElement;
+      // The badge counts as spoken when its control was read with it, such as "Inbox 3 button". A reader
+      // without positions cannot show more, and with positions the item's place can land on a neighbor.
+      if (spoken.includes(squashText(near.innerText))) return false;
+      if (!positions) return true;
       return !read.some(({ element: item, raw }) => (item === element || near.contains(item) || item.contains(element))
         && (raw.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some((word) => word === part || (part.length > 1 && word.includes(part))));
     });
@@ -170,7 +176,67 @@ export async function startReading(page, reader) {
   return { current, offset: { x: current.box.left - origin.left, y: current.box.top - origin.top } };
 }
 
+// Reads a page with a reader that gives no positions, such as NVDA through Guidepup. A visible
+// button at the end marks the end of the page, because NVDA says nothing more at the bottom.
+async function readPageByText(page, reader, { limit }) {
+  await page.evaluate(() => {
+    for (const [id, text, where] of [["audit-reading-start", "Reading check starts", "prepend"], ["audit-reading-before", "Reading check", "prepend"], ["audit-reading-end", "Reading check ends", "append"]]) {
+      const marker = document.createElement("button");
+      marker.id = id;
+      marker.textContent = text;
+      document.body[where](marker);
+    }
+  });
+  await page.bringToFront();
+  // Guidepup records only the speech of its own commands. From the button before it, its Tab lands on the
+  // start marker, NVDA announces it, and the browse cursor follows focus there.
+  const heard = async (pattern) => (await reader.spokenPhraseLog()).some((phrase) => pattern.test(phrase));
+  let started = false;
+  const sample = [];
+  for (let attempt = 0; attempt < 3 && !started; attempt++) {
+    await page.locator("#audit-reading-before").focus();
+    await delay(300);
+    await reader.clearSpokenPhraseLog();
+    await reader.press(page, "Tab", true);
+    const wait = Date.now() + 2500;
+    while (Date.now() < wait && !(started = await heard(/reading check starts/i))) await delay(100);
+    started &&= await page.evaluate(() => document.activeElement?.id === "audit-reading-start");
+    sample.push(...maximalPhrases(await reader.spokenPhraseLog()));
+  }
+  if (!started) throw new Error(`The screen reader did not reach the start of the page. Keep the browser window in front and leave the keyboard alone. It said: ${JSON.stringify(sample.slice(0, 8).map((phrase) => phrase.slice(0, 80)))}.`);
+  const items = [];
+  let end = "limit";
+  let quiet = 0;
+  while (items.length < limit) {
+    await reader.clearSpokenPhraseLog();
+    await reader.cursorNext();
+    let said = [];
+    const wait = Date.now() + 2000;
+    while (!said.length && Date.now() < wait) {
+      said = maximalPhrases(await reader.spokenPhraseLog());
+      if (!said.length) await delay(100);
+    }
+    if (!said.length) {
+      if (++quiet >= 3) {
+        end = "silent";
+        break;
+      }
+      continue;
+    }
+    quiet = 0;
+    const text = said.join(" ");
+    if (/reading check ends/i.test(text)) {
+      end = "end-of-page";
+      break;
+    }
+    items.push({ text, phrase: "", box: null, index: null });
+  }
+  await page.evaluate(() => document.querySelectorAll("#audit-reading-before, #audit-reading-start, #audit-reading-end").forEach((marker) => marker.remove()));
+  return { items, end };
+}
+
 export async function readPage(page, reader, { limit = 200 } = {}) {
+  if (reader.positions === false) return readPageByText(page, reader, { limit });
   const start = await startReading(page, reader);
   const { offset } = start;
   let { current } = start;
@@ -199,12 +265,12 @@ export async function readPage(page, reader, { limit = 200 } = {}) {
   return { items, end };
 }
 
-export async function readingFindings(page, items, end) {
+export async function readingFindings(page, items, end, { readerName = "VoiceOver", positions = true } = {}) {
   await page.evaluate(axe.source);
   const describe = (indexes) => page.evaluate((list) => {
     window.axe.teardown();
     window.axe.setup(document);
-    const elements = list.map((index) => window.__readElements[index]).filter((element) => element?.isConnected);
+    const elements = list.map((index) => window.__readElements?.[index]).filter((element) => element?.isConnected);
     const result = { targets: elements.map((element) => window.axe.utils.getSelector(element)), html: elements[0]?.cloneNode(false).outerHTML.slice(0, 1200) ?? "" };
     window.axe.teardown();
     return result;
@@ -219,11 +285,11 @@ export async function readingFindings(page, items, end) {
     findings.push({
       // One swapped pair is a best practice issue. A longer reversed run can change the meaning.
       rule: "sr-reading-jump", result: run.length > 1 ? "needs-review" : "advisory", count: run.length, frame: page.mainFrame(), ...await describe(read.map((item) => item.index).filter((value) => value !== null)),
-      summary: `VoiceOver read ${read.slice(0, 6).map(({ text }) => `"${text.slice(0, 50)}"`).join(", then ")}. Each item is shown ${run[0].above ? "above" : "before"} the one read just before it.`,
+      summary: `${readerName} read ${read.slice(0, 6).map(({ text }) => `"${text.slice(0, 50)}"`).join(", then ")}. Each item is shown ${run[0].above ? "above" : "before"} the one read just before it.`,
     });
   }
   const silent = await page.evaluate(([source, input]) => new Function(`return (${source})`)()(input),
-    [silentItems.toString(), { heard: items.map(({ text, phrase, index }) => ({ index, text: `${text} ${phrase}`.replace(/You are currently on[\s\S]*$/i, "") })), whole: end === "end-of-page" }]);
+    [silentItems.toString(), { heard: items.map(({ text, phrase, index }) => ({ index, text: `${text} ${phrase}`.replace(/You are currently on[\s\S]*$/i, "") })), whole: end === "end-of-page", positions }]);
   const names = (list) => list.slice(0, 6).map(({ label }) => `"${label}"`).join(", ");
   const add = async (rule, list, summary, options = {}) => findings.push({
     rule, summary, count: list.length, frame: page.mainFrame(), ...await describe(list.slice(0, 10).map(({ index }) => index)), ...options,
@@ -231,23 +297,26 @@ export async function readingFindings(page, items, end) {
   const ofKind = (kind) => silent.filter((item) => item.kind === kind);
   // Each control is a separate task for someone, so each gets its own entry and picture.
   for (const item of ofKind("control").slice(0, 20)) {
-    await add("sr-control-not-read", [item], `"${item.label}" is visible, but VoiceOver never announced it${item.hidden ? ", and the page hides it from screen readers" : ""}.`, item.hidden ? { result: "fail" } : {});
+    await add("sr-control-not-read", [item], `"${item.label}" is visible, but ${readerName} never announced it${item.hidden ? ", and the page hides it from screen readers" : ""}.`, item.hidden ? { result: "fail" } : {});
   }
-  for (const item of ofKind("unnamed").slice(0, 20)) await add("sr-read-without-name", [item], `VoiceOver said only "${item.label}".`);
+  for (const item of ofKind("unnamed").slice(0, 20)) await add("sr-read-without-name", [item], `${readerName} said only "${item.label}".`);
   const texts = ofKind("text");
-  if (texts.length) await add("sr-text-not-read", texts, `VoiceOver passed ${texts.length} visible text${texts.length === 1 ? "" : "s"}: ${names(texts)}.`);
+  if (texts.length) await add("sr-text-not-read", texts, `${readerName} passed ${texts.length} visible text${texts.length === 1 ? "" : "s"}: ${names(texts)}.`);
   for (const [named, reason] of [[true, "although they have alternative text"], [false, "because they have no alternative text. Check that they are decorative"]]) {
     const images = ofKind("image").filter((item) => item.named === named);
-    if (images.length) await add("sr-image-not-read", images, `VoiceOver passed ${images.length} visible image${images.length === 1 ? "" : "s"}, ${reason}: ${names(images)}.`);
+    if (images.length) await add("sr-image-not-read", images, `${readerName} passed ${images.length} visible image${images.length === 1 ? "" : "s"}, ${reason}: ${names(images)}.`);
   }
   return { findings, jumps };
 }
 
-// Lets VoiceOver read one page. The caller saves the result.
+export const readerLabel = (platform = process.platform) => (platform === "win32" ? "NVDA" : "VoiceOver");
+
+// Lets VoiceOver on macOS or NVDA on Windows read one page. The caller saves the result.
 export async function readThrough({ url, target, source, limit = 200, session, restricted = false, ready, role = "signed out", keepCookies = false, denyPermissions = false }) {
-  const reader = await createReader("darwin", "applescript");
+  const reader = await createReader(process.platform, "applescript");
+  const label = readerLabel();
   const browser = await chromium.launch({ headless: false, args: denyPermissions ? [] : mediaArguments("chromium") });
-  const run = { ...runRecord("VoiceOver read-through", target, browser, "chromium", restricted, role), screenReader: "voiceover", driver: "AppleScript", heard: [] };
+  const run = { ...runRecord(`${label} read-through`, target, browser, "chromium", restricted, role), screenReader: reader.name, driver: reader.driver, heard: [] };
   try {
     await reader.start();
     const context = await browser.newContext({ locale: "en-US", storageState: session });
@@ -263,14 +332,15 @@ export async function readThrough({ url, target, source, limit = 200, session, r
     const { items, end } = await readPage(page, reader, { limit });
     // Stop speaking before screenshots scroll the page.
     await reader.stop();
-    const { findings, jumps } = await readingFindings(page, items, end);
+    const { findings, jumps } = await readingFindings(page, items, end, { readerName: label, positions: reader.positions !== false });
     const jumped = new Set(jumps.map(({ item }) => item));
     run.heard = items.filter(({ text }) => text).map((item) => ({ text: item.text.slice(0, 200), jump: jumped.has(item) }));
     for (const finding of findings) await recordSpeech(page, run, source, finding);
-    run.coverage = `VoiceOver read ${items.length} items and stopped at ${end === "limit" ? `the ${limit}-item limit, so the rest of the page is untested` : "the end of the page"}. It found ${jumps.length} backward jumps. A person must decide whether the spoken order keeps the meaning.`;
+    const stopped = { limit: `the ${limit}-item limit, so the rest of the page is untested`, silent: "a point where it stopped speaking, so the rest of the page may be untested", "end-of-page": "the end of the page" }[end];
+    run.coverage = `${label} read ${items.length} items and stopped at ${stopped}. ${reader.positions === false ? `${label} gives no positions, so the reading order was not compared with the layout.` : `It found ${jumps.length} backward jumps.`} A person must decide whether the spoken order keeps the meaning.`;
     run.checkpoints = speechLedger(run.checks);
     run.result = items.length > 1 ? "scan-complete" : "blocked";
-    if (items.length <= 1) run.errors.push("VoiceOver read no content.");
+    if (items.length <= 1) run.errors.push(`${label} read no content.`);
   } catch (error) {
     run.result = "blocked";
     run.errors.push(error.message.replaceAll(url.href, target));
@@ -289,7 +359,7 @@ async function main() {
     "private-evidence": { type: "boolean" }, "masked-evidence": { type: "boolean" }, "keep-cookies": { type: "boolean" }, "deny-permissions": { type: "boolean" },
   } });
   if (!values.url) throw new Error("Pass --url.");
-  if (process.platform !== "darwin") throw new Error("The read-through needs VoiceOver on macOS.");
+  if (!["darwin", "win32"].includes(process.platform)) throw new Error("The read-through needs VoiceOver on macOS or NVDA on Windows.");
   const limit = Number(values.items);
   if (!Number.isInteger(limit) || limit < 1 || limit > 2000) throw new Error("--items must be 1–2000.");
   const session = values["storage-state"];
@@ -306,7 +376,7 @@ async function main() {
   const prefix = source.replace(/\.json$/i, "");
   const entries = [{ run: saved, source }];
   const workbook = await writeViolations(`${prefix}-violations.xlsx`, entries);
-  await writeHtmlReport(`${prefix}.html`, entries, "VoiceOver reading order", { workbook });
+  await writeHtmlReport(`${prefix}.html`, entries, `${readerLabel()} reading order`, { workbook });
   console.log(`${saved.result}. ${saved.errors.join(" ") || saved.coverage}`);
   console.log(`${dirname(source)}/${prefix.split("/").at(-1)}.html`);
   process.exitCode = saved.result === "blocked" ? 2 : 0;

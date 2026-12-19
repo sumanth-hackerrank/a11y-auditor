@@ -14,7 +14,7 @@ Open `results/auto/index.html`. Use it only on a site that you are allowed to te
 2. Accepts cookie notices and simulates the camera and microphone.
 3. Scans each page and presses Tab through it.
 4. Opens menus, tabs, sections, and dialogs, and scans what they reveal. The report names the control that was pressed.
-5. With `--voiceover`, lets VoiceOver read each page. Leave the Mac alone during this part.
+5. With `--voiceover` on a Mac, lets VoiceOver read each page. With `--nvda` on Windows, NVDA does. Leave the computer alone during this part.
 6. Lists a problem that repeats on several pages, or after several buttons, once.
 
 The overview lists every page that was found but not tested, with the reason. Pages that open only through buttons are not found. Give their address in a separate run.

@@ -13,3 +13,4 @@ playwright-report/
 test-results/
 # Notes that stay on this computer.
 docs/private/
+.cache/

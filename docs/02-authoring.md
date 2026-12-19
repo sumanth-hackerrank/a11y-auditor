@@ -4,7 +4,7 @@ Use the [sample QA description](../cases/candidates-qa.md) and its [target catal
 
 ## Generate a plan from plain English
 
-Set `AI_GATEWAY_API_KEY` and `A11Y_PLAN_MODEL` in the shell. A model is identified by its gateway provider/model ID and must support structured object generation.
+Choose an AI provider as in [step 11](11-accuracy-and-ai.md), for example `A11Y_AI_PROVIDER=cli:claude` or `A11Y_AI_PROVIDER=ollama`, which are free. `AI_GATEWAY_API_KEY` with `A11Y_PLAN_MODEL` still works.
 
 ```sh
 npm run plan -- --input cases/candidates-qa.md --catalog cases/candidates-catalog.json --output cases/generated-candidates.json

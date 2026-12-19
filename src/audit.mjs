@@ -11,6 +11,10 @@ import { writeViolations } from "./violations.mjs";
 import { bannerNote, grantPermissions, mediaArguments, passCookieNotice } from "./consent.mjs";
 import { captureStep } from "./capture.mjs";
 import { redactEvidence } from "./evidence.mjs";
+import { focusMapRecorder } from "./focus-map.mjs";
+import { sequenceChecks, sequenceFindings, stepContext } from "./sequence.mjs";
+import { resolveAi } from "./ai-models.mjs";
+import { runVision } from "./vision.mjs";
 import { activeFocus, ariaEvidence, checkSemantics, hasTargetFocus, locate, stableFocus } from "./focus.mjs";
 
 const fixture = new URL("../fixtures/candidates.html", import.meta.url);
@@ -67,7 +71,7 @@ async function watchFocus(page) {
 }
 
 let probeIndex = 0;
-async function verifyCapture(browser, reader, timing) {
+export async function verifyCapture(browser, reader, timing) {
   const context = await browser.newContext({ locale: "en-US" });
   try {
     const page = await context.newPage();
@@ -136,7 +140,14 @@ async function runStep(page, reader, step, index, report, timing, journey) {
       return;
     }
     await reader.clearSpokenPhraseLog();
-    await reader.virtual(step.virtual.command);
+    try {
+      await reader.virtual(step.virtual.command);
+    } catch (error) {
+      record("virtual", "blocked", { reason: errorMessage(error) });
+      journey.focus = null;
+      journey.readerSuspect = true;
+      return;
+    }
     const speech = await measureSpeech(reader, (value) => containsPhrase(value, step.virtual.phrase), timing.speechMs);
     record("virtual", speech.matches ? "pass" : "inconclusive", { expected: step.virtual.phrase, announcements: speech.actual });
     journey.focus = null;
@@ -304,7 +315,7 @@ function stepElement(step, failedId) {
   return targets.status ?? targets.keyboard ?? targets.error ?? step.focus;
 }
 
-async function recordStep(page, reader, step, index, report, reportPath, timing, journey) {
+async function recordStep(page, reader, step, index, report, reportPath, timing, journey, map) {
   const entry = { number: index + 1, key: stepName(step), startedAt: new Date().toISOString(), before: null, after: null };
   const started = Date.now();
   report.navigation.push(entry);
@@ -312,6 +323,7 @@ async function recordStep(page, reader, step, index, report, reportPath, timing,
     entry.before = await focusLabel(page);
     await runStep(page, reader, step, index, report, timing, journey);
     entry.after = await focusLabel(page);
+    entry.context = await stepContext(page);
     const checks = report.checks.filter((check) => check.step === entry.number);
     entry.result = checks.some((check) => check.result === "fail") ? "fail"
       : checks.some((check) => check.result === "blocked") ? "blocked"
@@ -348,8 +360,9 @@ async function recordStep(page, reader, step, index, report, reportPath, timing,
     const target = stepElement(step, failed?.id);
     await captureStep(page, entry, {
       locator: target && locate(page, target), run: report, report: reportPath,
-      viewport: ["fail", "runner-error"].includes(entry.result),
+      viewport: report.vision?.enabled || ["fail", "runner-error"].includes(entry.result),
     });
+    await map?.step(entry);
   }
 }
 
@@ -423,6 +436,7 @@ export async function runAudit(values, sharedSession) {
     artifactBaseUrl: artifactBase?.href,
     screenReader: readerName ?? null,
     fault: values.fault ?? null,
+    vision: values.vision ? { enabled: true } : undefined,
     checks: [],
     navigation: [],
     errors: [],
@@ -430,8 +444,11 @@ export async function runAudit(values, sharedSession) {
 
   const session = sharedSession ?? createAuditSession({ browserOnly, macDriver, browserName });
   let context;
+  let map;
+  let reader;
   try {
-    const { browser, reader } = await session.open();
+    let browser;
+    ({ browser, reader } = await session.open());
     if (reader) {
       report.driver = reader.driver;
       report.captureKind = reader.captureKind;
@@ -446,11 +463,13 @@ export async function runAudit(values, sharedSession) {
     const notice = values.url && !values["keep-cookies"] ? await passCookieNotice(page) : null;
     if (notice) report.review = [bannerNote(notice)];
     if (values.ready) await page.locator(values.ready).waitFor({ state: "visible", timeout: timing.readyMs });
+    map = focusMapRecorder(page, { enabled: report.evidenceMode !== "restricted" && !values["no-focus-map"], log: (message) => report.errors.push(message) });
+    await map.start();
     await page.bringToFront();
     const journey = { focus: null, stop: false, readerSuspect: false };
     for (const [index, step] of plan.steps.entries()) {
       if (journey.stop) break;
-      await recordStep(page, reader, step, index, report, reportPath, timing, journey);
+      await recordStep(page, reader, step, index, report, reportPath, timing, journey, map);
       const uncertain = report.checks.some((check) => check.step === index + 1 && check.result === "inconclusive");
       if (reader && (uncertain || journey.readerSuspect)) {
         try {
@@ -477,6 +496,24 @@ export async function runAudit(values, sharedSession) {
       }
     }
   }
+  // Steps compared with the steps before them. These findings are for review and change no verdict.
+  const heard = (number) => report.checks.filter((check) => check.step === number).flatMap((check) => check.announcements ?? []).filter(Boolean);
+  report.checks.push(...sequenceChecks(sequenceFindings(report.navigation.map((entry) => ({ ...entry, heard: reader ? heard(entry.number) : [] })))));
+  try {
+    await map?.save(report, reportPath);
+  } catch (error) {
+    report.errors.push(`Focus order map: ${errorMessage(error)}`);
+  }
+  if (report.vision?.enabled) {
+    const ai = await resolveAi(process.env, { autoByDefault: true });
+    if (ai.model) {
+      console.log(`Vision check with ${ai.label}.`);
+      await runVision(report, reportPath, ai, { batch: Number(values["vision-batch"] ?? 4) }).catch((error) => { report.vision.error = errorMessage(error); });
+    } else {
+      report.vision.skipped = ai.reason;
+      console.log(`Vision check skipped: ${ai.reason}`);
+    }
+  }
   report.checkpoints = summarize(report.checks);
   report.result = auditResult(report, report.required, browserOnly);
   if (report.draft && report.result === "pass") report.result = "incomplete";
@@ -499,8 +536,8 @@ export async function runAudit(values, sharedSession) {
 if (import.meta.main) {
   try {
     const { values } = parseArgs({ options: Object.fromEntries([
-      ...["case", "url", "role", "ready", "storage-state", "mac-driver", "fault", "report", "html", "xlsx", "share-url", "artifact-base-url", "browser", "focus-ms", "settle-ms", "speech-ms", "status-ms", "ready-ms"].map((key) => [key, { type: "string" }]),
-      ...["browser-only", "private-evidence", "allow-draft", "keep-cookies", "deny-permissions"].map((key) => [key, { type: "boolean" }]),
+      ...["case", "url", "role", "ready", "storage-state", "mac-driver", "fault", "report", "html", "xlsx", "share-url", "artifact-base-url", "browser", "focus-ms", "settle-ms", "speech-ms", "status-ms", "ready-ms", "vision-batch"].map((key) => [key, { type: "string" }]),
+      ...["browser-only", "private-evidence", "allow-draft", "keep-cookies", "deny-permissions", "vision", "no-focus-map"].map((key) => [key, { type: "boolean" }]),
     ]) });
     process.exitCode = (await runAudit(values)).code;
   } catch (error) {

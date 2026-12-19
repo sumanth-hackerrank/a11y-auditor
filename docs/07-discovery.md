@@ -73,13 +73,15 @@ The [keyboard guide](guides/01-keyboard.md) lists what still needs a person.
 
 ## Reading order
 
-Discovery compares the order of neighboring blocks in the code with where they are shown. To hear the real order, let VoiceOver read the page on a Mac:
+Discovery compares the order of neighboring blocks in the code with where they are shown. To hear the real order, let VoiceOver read the page on a Mac, or NVDA on Windows:
 
 ```sh
 npm run reading-order -- --url https://staging.example.com/ --report results/reading-order.json
 ```
 
 VoiceOver moves through the page one item at a time. The report lists every item in spoken order, marks each jump to something above or before the previous item, and lists everything visible that was not announced: controls, text, badges, and images. It also reports controls that were announced without a name. Use `--items` to change the limit of 200. Leave the keyboard and mouse alone while it runs.
+
+NVDA gives no screen positions through Guidepup, so on Windows the report lists what was visible but never announced and controls announced without a name, but no jumps.
 
 A single swapped pair is reported as a best practice. A longer reversed run, or text or an image that was not read, is for review. A skipped control fails only when the page also hides it from screen readers. The Deque guideline fails a reading order only when it changes the meaning, skips meaningful content, or reads hidden content. Content that opens after an action is not included.
 

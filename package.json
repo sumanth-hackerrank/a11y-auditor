@@ -9,7 +9,7 @@
   "scripts": {
     "audit": "node src/audit.mjs",
     "test": "node --test test/*.test.mjs",
-    "verify:browser": "node test/verify-fixture.mjs --browser-only && node test/verify-discovery.mjs && node test/verify-report.mjs && node test/verify-suite.mjs && node test/verify-speech.mjs && node test/verify-interact.mjs && node test/verify-keyboard.mjs && node test/verify-auto.mjs && node test/verify-consent.mjs && node test/verify-reading-order.mjs && node test/verify-accuracy.mjs",
+    "verify:browser": "node test/verify-fixture.mjs --browser-only && node test/verify-discovery.mjs && node test/verify-report.mjs && node test/verify-suite.mjs && node test/verify-speech.mjs && node test/verify-interact.mjs && node test/verify-keyboard.mjs && node test/verify-auto.mjs && node test/verify-consent.mjs && node test/verify-reading-order.mjs && node test/verify-accuracy.mjs && node test/verify-sequence.mjs",
     "verify:native": "node test/verify-fixture.mjs && node test/verify-reading-order.mjs --native",
     "plan": "node src/plan.mjs",
     "suite": "node src/suite.mjs",
@@ -17,16 +17,20 @@
     "auth": "node src/auth.mjs",
     "auto": "node src/auto.mjs",
     "discover": "node src/discover.mjs",
-    "reading-order": "node src/reading-order.mjs"
+    "reading-order": "node src/reading-order.mjs",
+    "aria-at": "node src/aria-at.mjs",
+    "ai-review": "node src/ai-review.mjs",
+    "vision": "node src/vision.mjs"
   },
   "dependencies": {
+    "@ai-sdk/openai-compatible": "2.0.96",
     "@guidepup/guidepup": "0.41.0",
     "ai": "6.0.351",
     "axe-core": "4.14.1",
+    "jszip": "3.10.2",
     "playwright": "1.66.0",
     "xlsx-populate": "1.21.0",
-    "zod": "4.6.7",
-    "jszip": "3.10.2"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@guidepup/setup": "0.30.0"

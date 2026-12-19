@@ -42,6 +42,22 @@ async function currentVoiceOverPhrase() {
   }
 }
 
+// Guidepup joins all phrases for one action with a period and a space. Each part is kept on its own,
+// so a match never spans two announcements, and the whole batch is kept too, because one message
+// can itself hold sentences, such as "Report saved. Undo available."
+export function splitBatches(entries) {
+  return entries.flatMap((entry) => {
+    const parts = entry.split(/\.\s+/u).map((part) => part.trim()).filter(Boolean);
+    return parts.length > 1 ? [...parts, entry.trim()] : parts;
+  });
+}
+
+// Keeps the longest phrases. Readers can report both one batch and its parts.
+export function maximalPhrases(phrases) {
+  const unique = [...new Set(phrases.map((phrase) => phrase.trim()).filter(Boolean))];
+  return unique.filter((phrase) => !unique.some((other) => other !== phrase && other.includes(phrase)));
+}
+
 // VoiceOver answers "missing value" for an item without a text or a position.
 export function parseCursor(raw) {
   const [text = "", bounds = "", phrase = "", app = ""] = raw.split("\u001f").map((part) => part.replace(/\bmissing value\b,?/g, "").replace(/^[\s,]+/, "").trim());
@@ -67,6 +83,7 @@ function appleScriptVoiceOver() {
   return {
     name: "voiceover",
     driver: "AppleScript",
+    positions: true,
     captureKind: "last-phrase samples",
     async start() {
       const wasRunning = (await runningVoiceOver()).size > 0;
@@ -138,6 +155,12 @@ set thePhrase to content of last phrase
 end try
 return theText & (character id 31) & theBounds & (character id 31) & thePhrase & (character id 31) & theApp`));
     },
+    // VoiceOver's AppleScript dictionary moves the cursor by item only. Heading and landmark jumps need Guidepup.
+    async virtual(command) {
+      const moves = { next: "right", previous: "left" };
+      if (!moves[command]) throw new Error(`The AppleScript driver cannot run "${command}". Use --mac-driver guidepup for heading and landmark commands.`);
+      await cursorScript(`tell vo cursor to move ${moves[command]}`);
+    },
     captureDiagnostics() {
       return { mode: "last-phrase sampling", unchangedSamplesBeforeFirstChange: equalSamplesBeforeChange };
     },
@@ -163,11 +186,12 @@ export async function createReader(platform, macDriver) {
     stop: () => reader.stop(),
     clearSpokenPhraseLog: () => reader.clearSpokenPhraseLog(),
     async spokenPhraseLog() {
-      // Guidepup aggregates all phrases for one action with a period separator.
-      // Treat each part independently rather than matching across that join.
-      return (await reader.spokenPhraseLog()).flatMap((entry) => entry.split(/\.\s+/u)).filter(Boolean);
+      return splitBatches(await reader.spokenPhraseLog());
     },
     virtual: (command) => reader[command]({ capture: true }),
     press: (_page, key, capture) => reader.press(key, { capture }),
+    // Guidepup gives no screen position for an item, so a read-through can compare text but not layout.
+    positions: false,
+    cursorNext: () => reader.next({ capture: true }),
   };
 }

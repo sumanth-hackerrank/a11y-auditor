@@ -166,12 +166,23 @@ async function renderRun({ run, source }, index) {
   const titles = new Map((run.checkpoints ?? []).map(({ id, title }) => [id, title]));
   // Discovery findings carry their rule. Journey checks belong to a step.
   const findings = checks.filter((check) => check.rule);
-  const taken = new Set(findings.map((check) => check.step));
+  // Findings from discovery stand for their step. Sequence and vision findings sit beside a journey step instead.
+  const taken = new Set(findings.filter((check) => !check.journeyStep).map((check) => check.step));
   const others = navigation.filter((step) => !taken.has(step.number));
   const stops = others.filter((step) => step.result === "observed");
   const journey = others.filter((step) => step.result !== "observed");
   const checksAt = (step) => checks.filter((check) => check.step === step.number && !check.rule);
-  const pending = checks.filter((check) => !steps.has(check.step));
+  const pending = checks.filter((check) => !check.rule && !steps.has(check.step));
+  const maps = run.focusMap ?? [];
+  const mapsHtml = (await Promise.all(maps.map(async (segment) => {
+    const where = segment.dialog ? `with the dialog "${segment.dialog}" open` : segment.url ? `at ${segment.url}` : "";
+    const steps = segment.steps.length > 1 ? `steps ${segment.steps[0]} to ${segment.steps.at(-1)}` : `step ${segment.steps[0]}`;
+    try {
+      return `<figure class="focus-map" tabindex="0" aria-label="Focus order map ${escape(segment.segment)}, scrollable">${await embed(source, segment.image, `Focus order map ${segment.segment}: ${steps}, numbered in the order focus moved`)}<figcaption>Map ${escape(segment.segment)}, ${escape(steps)} ${escape(where)}. Numbers show the order focus moved; red marks a move that runs against the page layout.</figcaption></figure>`;
+    } catch {
+      return "";
+    }
+  }))).join("");
   const { contents, html } = await renderFindings(findings, steps, source, prefix);
   const journeyHtml = (await Promise.all(journey.map((step) => renderStep(step, checksAt(step), source, titles)))).join("");
   const stopsHtml = (await Promise.all(stops.map((step) => renderStop(step, checksAt(step)[0], source)))).join("");
@@ -179,7 +190,8 @@ async function renderRun({ run, source }, index) {
   const manual = coverage.filter(({ result }) => ["manual-required", "not-tested"].includes(result)).length;
   if (journey.length) contents.push({ anchor: `${prefix}-journey`, title: "Keyboard journey", count: journey.length });
   if (stops.length) contents.push({ anchor: `${prefix}-stops`, title: "Keyboard path", count: stops.length });
-  if (run.heard?.length) contents.push({ anchor: `${prefix}-heard`, title: "Order read by VoiceOver", count: run.heard.length });
+  if (maps.length) contents.push({ anchor: `${prefix}-map`, title: "Focus order map", count: maps.length });
+  if (run.heard?.length) contents.push({ anchor: `${prefix}-heard`, title: `Order read by ${run.screenReader === "nvda" ? "NVDA" : "VoiceOver"}`, count: run.heard.length });
   contents.push({ anchor: `${prefix}-coverage`, title: "Checkpoint coverage", count: coverage.length });
   const body = `<section class="run" id="${prefix}" aria-labelledby="${prefix}-title">
     <header class="run-head"><h2 id="${prefix}-title">${escape(run.case)}</h2> ${badge(run.result)}
@@ -190,7 +202,8 @@ async function renderRun({ run, source }, index) {
     ${html}
     ${journey.length ? `<section class="group" id="${prefix}-journey"><h3 tabindex="-1">Keyboard journey</h3><ol class="journey">${journeyHtml}</ol></section>` : ""}
     ${stops.length ? `<section class="group" id="${prefix}-stops"><h3 tabindex="-1">Keyboard path</h3><p class="quiet">Each Tab stop in order. These are recorded, not judged.</p><ol class="stops">${stopsHtml}</ol></section>` : ""}
-    ${run.heard?.length ? `<section class="group" id="${prefix}-heard"><h3 tabindex="-1">Order read by VoiceOver</h3><p class="quiet">Every item in the order it was spoken. Items marked Jump sit above or before the previous item on the page.</p><ol class="heard">${run.heard.map(({ text, jump }) => `<li>${jump ? `${badge("needs-review").replace(">Needs review<", ">Jump<")} ` : ""}${escape(text)}</li>`).join("")}</ol></section>` : ""}
+    ${mapsHtml ? `<section class="group" id="${prefix}-map"><h3 tabindex="-1">Focus order map</h3><p class="quiet">The whole page with every focused element framed and numbered. A new map starts when the page or an open dialog changes.${run.vision?.model ? ` The vision check (${escape(run.vision.model)}) looked at ${escape(run.vision.steps)} steps; its findings are advisory.` : run.vision?.skipped ? ` The vision check was skipped: ${escape(run.vision.skipped)}` : ""}</p>${mapsHtml}</section>` : ""}
+    ${run.heard?.length ? `<section class="group" id="${prefix}-heard"><h3 tabindex="-1">Order read by ${run.screenReader === "nvda" ? "NVDA" : "VoiceOver"}</h3><p class="quiet">Every item in the order it was spoken. Items marked Jump sit above or before the previous item on the page.</p><ol class="heard">${run.heard.map(({ text, jump }) => `<li>${jump ? `${badge("needs-review").replace(">Needs review<", ">Jump<")} ` : ""}${escape(text)}</li>`).join("")}</ol></section>` : ""}
     ${!findings.length && !navigation.length ? "<p>No steps were recorded.</p>" : ""}
     ${pending.length ? `<section class="group"><h3>Checks that did not run</h3>${pending.map((check) => renderCheck(check, titles)).join("")}</section>` : ""}
     <section class="group" id="${prefix}-coverage"><h3 tabindex="-1">Checkpoint coverage</h3>
@@ -231,7 +244,7 @@ button:hover,.actions a:hover{border-color:var(--accent)}
 .guidance{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:.8rem 2rem;background:var(--soft);padding:.9rem 1.2rem;font-size:.94rem}.guidance h5{font-size:.94rem;margin-bottom:.2rem}.guidance :is(ol,ul){padding-left:1.2rem}
 .instances,.journey,.stops{list-style:none;padding:0}.instance,.step{display:grid;grid-template-columns:minmax(0,16rem) minmax(0,1fr);gap:1.2rem;padding:1rem 1.2rem;border-top:1px solid var(--line)}
 .journey{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}.step:first-child{border-top:0}
-.element{display:flex;align-items:flex-start}.element img{display:block;max-width:100%;max-height:13rem;border-radius:3px}.element.wide{grid-column:1/-1}.element.wide+.facts{grid-column:1/-1}.viewport{margin-top:.8rem}.viewport img{max-width:100%;border:1px solid var(--line)}
+.element{display:flex;align-items:flex-start}.element img{display:block;max-width:100%;max-height:13rem;border-radius:3px}.element.wide{grid-column:1/-1}.element.wide+.facts{grid-column:1/-1}.viewport{margin-top:.8rem}.viewport img{max-width:100%;border:1px solid var(--line)}.focus-map{margin-top:.8rem;max-height:80vh;overflow:auto}.focus-map img{max-width:100%;border:1px solid var(--line)}.focus-map figcaption{font-size:.85rem;color:var(--muted,inherit)}
 .facts{display:grid;gap:.45rem;align-content:start;min-width:0}.facts ul{padding-left:1.2rem;font-size:.94rem}.summary{overflow-wrap:anywhere}.where{font-size:.9rem}.where>span{color:var(--muted);margin-right:.2rem}
 .where code{background:var(--soft);border-radius:4px;padding:.05rem .3rem}
 .badge{display:inline-block;font-size:.8rem;font-weight:650;border-radius:4px;padding:.05rem .45rem;margin-right:.25rem;background:var(--soft);color:var(--ink)}
