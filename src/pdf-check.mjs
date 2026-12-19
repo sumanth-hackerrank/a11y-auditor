@@ -12,14 +12,28 @@ const run = promisify(execFile);
 function verapdfCommand(env = process.env) {
   const command = env.A11Y_VERAPDF || "verapdf";
   if (/[&|<>^%"'`;$()\r\n]/.test(command)) throw new Error("A11Y_VERAPDF must be a plain path to the veraPDF command.");
-  // On Windows veraPDF is a .bat file, which needs the shell.
-  return { command, shell: process.platform === "win32" };
+  return { command };
 }
+
+const MAX_BYTES = 30 * 1024 * 1024;
+
+// On Windows veraPDF is a .bat file, which needs cmd.exe. Node's shell option joins arguments without
+// quotes, so a path with a space breaks; here every part is quoted. The command check above rules out
+// quotes and shell characters, and Windows paths cannot contain a double quote.
+export function commandLine(command, args, platform = process.platform, env = process.env) {
+  if (platform !== "win32") return { file: command, args, options: {} };
+  return { file: env.ComSpec ?? "cmd.exe", args: ["/d", "/s", "/c", `"${[command, ...args].map((part) => `"${part}"`).join(" ")}"`], options: { windowsVerbatimArguments: true } };
+}
+
+const runVerapdf = (command, args, options) => {
+  const line = commandLine(command, args);
+  return run(line.file, line.args, { ...options, ...line.options });
+};
 
 export async function verapdfAvailable(env = process.env) {
   try {
-    const { command, shell } = verapdfCommand(env);
-    await run(command, ["--version"], { timeout: 30_000, shell });
+    const { command } = verapdfCommand(env);
+    await runVerapdf(command, ["--version"], { timeout: 30_000 });
     return true;
   } catch {
     return false;
@@ -57,23 +71,31 @@ export async function checkPdfs(page, { env = process.env, limit = 3 } = {}) {
   if (!await verapdfAvailable(env)) return { findings: [], note: ` ${links.length} linked PDF${links.length === 1 ? " was" : "s were"} not checked: veraPDF is not installed.` };
   const folder = await mkdtemp(join(tmpdir(), "a11y-pdf-"));
   const findings = [];
+  let checked = 0;
   try {
-    const { command, shell } = verapdfCommand(env);
+    const { command } = verapdfCommand(env);
     for (const [index, link] of links.entries()) {
-      const response = await page.request.get(link.href, { timeout: 20_000, maxRedirects: 2 });
-      const body = await response.body();
-      if (!response.ok() || body.subarray(0, 5).toString() !== "%PDF-" || body.length > 30 * 1024 * 1024) continue;
-      const file = join(folder, `${index + 1}.pdf`);
-      await writeFile(file, body);
-      // veraPDF exits with a non-zero code when the file does not comply, and still prints the report.
-      const output = await run(command, ["--format", "json", "--flavour", "ua1", file], { timeout: 120_000, shell, maxBuffer: 32 * 1024 * 1024 })
-        .then(({ stdout }) => stdout, (error) => error.stdout ?? "");
+      // Each file on its own: one that fails to download does not lose what earlier files found.
       let result;
       try {
+        // Same site only, so no redirects, and the size is known before the body is read.
+        const head = await page.request.head(link.href, { timeout: 20_000, maxRedirects: 0 });
+        const size = Number(head.headers()["content-length"]);
+        if (head.status() !== 200 || !(size > 0 && size <= MAX_BYTES)) continue;
+        const response = await page.request.get(link.href, { timeout: 20_000, maxRedirects: 0 });
+        if (response.status() !== 200) continue;
+        const body = await response.body();
+        if (body.subarray(0, 5).toString() !== "%PDF-" || body.length > MAX_BYTES) continue;
+        const file = join(folder, `${index + 1}.pdf`);
+        await writeFile(file, body);
+        // veraPDF exits with a non-zero code when the file does not comply, and still prints the report.
+        const output = await runVerapdf(command, ["--format", "json", "--flavour", "ua1", file], { timeout: 120_000, maxBuffer: 32 * 1024 * 1024 })
+          .then(({ stdout }) => stdout, (error) => error.stdout ?? "");
         result = readVerapdf(output);
       } catch {
         continue;
       }
+      checked++;
       if (result.compliant === false) {
         findings.push({
           rule: "pdf-not-accessible", targets: link.target ? [link.target] : ["body"], count: 1,
@@ -84,5 +106,6 @@ export async function checkPdfs(page, { env = process.env, limit = 3 } = {}) {
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
-  return { findings, note: ` veraPDF checked ${links.length} linked PDF${links.length === 1 ? "" : "s"}.` };
+  const skipped = links.length - checked;
+  return { findings, note: ` veraPDF checked ${checked} of ${links.length} linked PDF${links.length === 1 ? "" : "s"}${skipped ? `; ${skipped} could not be downloaded or read` : ""}.` };
 }

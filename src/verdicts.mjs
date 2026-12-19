@@ -32,25 +32,34 @@ export function addReasons(checks) {
 
 const globToRegExp = (glob) => new RegExp(`^${glob.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
 
+export const validDate = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value);
+
 export async function loadWaivers(file) {
   if (!file) return [];
   try {
     const parsed = JSON.parse(await readFile(file, "utf8"));
-    return Array.isArray(parsed.waivers) ? parsed.waivers.filter((waiver) => waiver.rule && waiver.reason) : [];
+    const waivers = Array.isArray(parsed.waivers) ? parsed.waivers : [];
+    // A waiver without a real end date would last forever, so it is an error, not a silent pass.
+    const undated = waivers.filter((waiver) => !validDate(waiver.expires));
+    if (undated.length) throw new Error(`Every waiver needs an end date as YYYY-MM-DD; ${undated.map((waiver) => waiver.rule ?? "a waiver").join(", ")} has none or an invalid one.`);
+    return waivers.filter((waiver) => waiver.rule && waiver.reason);
   } catch (error) {
     if (error.code === "ENOENT") return [];
     throw new Error(`Could not read the waivers in ${file}: ${error.message}`);
   }
 }
 
-// Marks matching checks as waived until the waiver expires. Returns the waivers that have expired.
+// Marks matching failures and advisories as waived until the waiver expires. Checks that were never
+// decided (needs review, inconclusive) cannot be waived, because a waived check counts toward a pass.
+// Returns the waivers that have expired.
 export function applyWaivers(run, waivers, today = new Date()) {
   const expired = [];
   for (const waiver of waivers) {
-    const ended = waiver.expires && new Date(`${waiver.expires}T23:59:59Z`) < today;
+    // A waiver that slipped past loadWaivers without a valid date counts as ended.
+    const ended = !validDate(waiver.expires) || new Date(`${waiver.expires}T23:59:59Z`) < today;
     if (waiver.page && !globToRegExp(waiver.page).test(run.target ?? "")) continue;
     for (const check of run.checks ?? []) {
-      if (check.id !== waiver.rule || !["fail", "needs-review", "advisory", "inconclusive"].includes(check.result)) continue;
+      if (check.id !== waiver.rule || !["fail", "advisory"].includes(check.result)) continue;
       if (waiver.selector && !String(check.selector ?? "").includes(waiver.selector)) continue;
       if (ended) {
         check.expiredWaiver = { reason: waiver.reason, expires: waiver.expires };

@@ -108,15 +108,30 @@ function readFieldErrors(button) {
   const errorWords = /\b(?:required|invalid|enter|must|error|please|missing|incorrect|too (?:short|long)|not valid)\b/i;
   const changed = window.__speechRecorder?.changes() ?? [];
   const found = [];
-  for (const field of form.querySelectorAll("input:not([type=hidden],[type=submit],[type=button],[type=image],[type=reset]),select,textarea")) {
+  const selector = "input:not([type=hidden],[type=submit],[type=button],[type=image],[type=reset]),select,textarea";
+  const fieldsIn = (element) => element.querySelectorAll(selector).length;
+  for (const field of form.querySelectorAll(selector)) {
     if (!visible(field)) continue;
-    const box = field.closest("p,li,div,fieldset") ?? field.parentElement;
-    const message = [...box.querySelectorAll("*")].find((element) => element !== field && !element.contains(field) && !element.matches("label,legend") && visible(element)
+    // The error that belongs to this field: inside the field's own wrapper, or, when fields share one
+    // wrapper, between this field and the next one. A grouped radio or checkbox uses its fieldset.
+    const group = /^(?:radio|checkbox)$/.test(field.type) ? field.closest("fieldset") : null;
+    let candidates;
+    if (group) candidates = [...group.querySelectorAll("*")];
+    else if (fieldsIn(field.parentElement) > 1) {
+      candidates = [];
+      for (let next = field.nextElementSibling; next && !next.matches(selector) && !next.querySelector(selector); next = next.nextElementSibling) candidates.push(next, ...next.querySelectorAll("*"));
+    } else {
+      let box = field.parentElement;
+      for (let depth = 0; depth < 3 && box.parentElement && box.parentElement !== form && fieldsIn(box.parentElement) === 1; depth++) box = box.parentElement;
+      candidates = [...box.querySelectorAll("*")];
+    }
+    const message = candidates.find((element) => element !== field && !element.contains(field) && !element.matches("label,legend") && visible(element)
       && (!window.__visibleBefore.has(element) || changed.includes(element)) && errorWords.test(element.innerText ?? "") && element.innerText.trim().length < 200);
     if (!message) continue;
-    const refs = `${field.getAttribute("aria-describedby") ?? ""} ${field.getAttribute("aria-errormessage") ?? ""}`.split(/\s+/).filter(Boolean).map((id) => document.getElementById(id));
+    const owners = group ? [field, group] : [field];
+    const refs = owners.flatMap((owner) => `${owner.getAttribute("aria-describedby") ?? ""} ${owner.getAttribute("aria-errormessage") ?? ""}`.split(/\s+/)).filter(Boolean).map((id) => document.getElementById(id));
     const linked = refs.some((target) => target && (target === message || target.contains(message) || message.contains(target)));
-    const marked = field.getAttribute("aria-invalid") === "true";
+    const marked = owners.some((owner) => owner.getAttribute("aria-invalid") === "true");
     if (!linked || !marked) found.push({ field, text: message.innerText.replace(/\s+/g, " ").trim().slice(0, 100), linked, marked });
   }
   return found;
@@ -512,8 +527,15 @@ export async function probeInteractions(browser, { url, ready, submitForms, reco
           await new Promise((resolve) => setTimeout(resolve, 500));
           const active = document.activeElement;
           const onContent = active && active !== document.body && (active.matches("h1,h2,[role=heading],main,[role=main]") || active.closest("main,[role=main]") === active || active.tabIndex === -1);
-          const told = (window.__speechRecorder?.changes() ?? []).some((element) => element.closest("[aria-live]:not([aria-live=off]),[role=status],[role=alert]"));
-          return onContent || told;
+          const live = "[aria-live]:not([aria-live=off]),[role=status],[role=alert]";
+          const told = (window.__speechRecorder?.changes() ?? []).some((element) => element.closest(live));
+          // Some frameworks (Next.js) announce the new page from a live region inside a shadow root,
+          // which the recorder cannot see, so a filled live region there counts as announced.
+          const roots = [];
+          const walk = (root) => { for (const element of root.querySelectorAll("*")) if (element.shadowRoot) { roots.push(element.shadowRoot); walk(element.shadowRoot); } };
+          walk(document);
+          const shadowTold = roots.some((root) => [...root.querySelectorAll(live)].some((region) => region.textContent.trim()));
+          return onContent || told || shadowTold;
         });
         if (!landed) await report("sr-route-focus", trigger, `${names.get(index)} changed the page to ${new URL(page.url()).pathname} without loading a new page, but focus did not move to the new content and nothing was announced.`);
       }

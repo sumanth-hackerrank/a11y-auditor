@@ -63,6 +63,10 @@ Every audit writes three files next to each other in `results/`:
 - **Excel workbook** (`*-violations.xlsx`): one row per finding in Deque's column layout, with links to screenshots. The HTML report also has a **Download Excel and screenshots** button with everything in one ZIP.
 - **JSON evidence**: everything above, for scripts and CI.
 
+Each run opens with a summary: how many tested checkpoints passed, and the findings by result and severity. Most findings also carry a **suggested fix**: the element's own code as it is now, and the same code changed, with a Copy button. Where the fix can be tried, the auditor applies it to the page, runs the rule again, and marks it "Checked: the rule passes with this change" or "Checked: the rule still fails".
+
+To share a report outside your team, add `--redact-screenshots` to `audit`, `suite`, or `report`. Screenshots inside the HTML report and its download are then pixelated so that page text can't be read, and any report built later from that evidence, such as the merged CI report, stays pixelated. The PNG files saved next to the report are not changed, so share the HTML file on its own.
+
 A sample report from the bundled practice page is in [docs/sample-report](docs/sample-report/README.md). Run `npm run verify:browser` to make a fresh set, including a failing one (`results/browser-focus.html`).
 
 ## How it works
@@ -207,7 +211,7 @@ A11Y_VIDEO=failures A11Y_VIDEO_SIZE=small npm run suite   # only runs that did n
 
 So that nobody has to test these features by hand, CI fails when any of these slips:
 
-- **The practice site.** `npm run selftest` scans `fixtures/practice`, where each page has a planted bug (a missing label, a focus trap, a silent toast, a broken skip link, links called "Read more", an order that flips at 320 pixels, and more). Every bug must be caught and the clean pages must stay clean, on Linux, macOS, and Windows.
+- **The practice site.** `npm run selftest` scans `fixtures/practice`, where each page has a planted bug (a missing label, a focus trap, a silent toast, a broken skip link, links called "Read more", an order that flips at 320 pixels, and more). Every bug must be caught, the clean pages must stay clean, and where a page names a fix the right suggested fix must come with the finding ("Right fix suggested for N of M"), on Linux, macOS, and Windows.
 - **ARIA-AT accuracy.** A full accuracy run must stay at or above `accuracy-thresholds.json`, the best measured scores for NVDA, VoiceOver in Chrome, and VoiceOver in Safari.
 - **The AI reviewers.** Five seeded diffs with known bugs (`test/review-calibration`) must be caught by the judges at the rate in `A11Y_REVIEW_MIN_CATCH`.
 - **Unit tests and fixture runs** on every push, with real VoiceOver and NVDA on the sample journey.
@@ -229,9 +233,9 @@ These came from asking what a careful tester does that scripted checks usually m
 - **Keyboard explorer.** `--explore 200` on `discover` or `auto` presses keys in a random order after the scan, the way a curious person would: Tab, Enter on controls it has not tried, Escape whenever something is open. After every key it checks that an opened dialog took focus, that focus came back to what opened it, that Escape closed what was open, and that focus never vanished. No AI: the same `--explore-seed` replays the same keys, and each finding lists the keys that led to it. Nothing leaves the page: form posts and links to other pages are blocked.
 - **Accessibility tree snapshots.** `--aria-baseline file.yml` on `discover` (or `--aria-baselines folder` on `auto`) saves the page's accessibility tree, the roles, names, and states a screen reader gets, and lists every line that changes on later runs. `--update-aria-baseline` accepts a change. The practice pages' trees are committed in `fixtures/practice/snapshots`.
 - **Virtual screen reader on every pull request.** `--reader virtual` runs the journeys and the ARIA-AT tests with Guidepup's virtual screen reader in a plain browser on Linux, so every pull request gets speech checks in a few minutes. Real VoiceOver and NVDA still run on macOS and Windows. `node src/compare-readers.mjs virtual.json voiceover.json` lines a virtual run up with a real one, step by step, to show where they differ, and CI does this for the virtual runs.
-- **W3C ACT rules test cases.** `node src/act-gate.mjs` runs the auditor's own rules on the official ACT test cases: failing examples must be flagged and passing ones left alone. The scores per rule must stay at or above `act-thresholds.json`.
+- **W3C ACT rules test cases.** `node src/act-gate.mjs` runs the auditor's own rules on the official ACT test cases: failing examples must be flagged and passing ones left alone. The scores per rule must stay at or above `act-thresholds.json`, which holds the scores measured on Dec 19, 2026: every failing example caught for visible focus (oj04fd) and label in name (2ee8b8), two of three for skip links, three of five for keyboard traps, and four of six for links with the same name. The trap rule caught none of the three standard-navigation examples (a1b64e) and the shortcut rule none of two (ffbc54), so those two only guard against new false alarms for now.
 - **Changes nobody hears.** After a control is pressed, text that changed on screen (a count, a total, a status word) must be in a live region, or a screen reader user never learns of it (`sr-change-silent`).
-- **A reason on every verdict, and waivers.** Every finding says why it got its result. A finding you have decided to accept goes in `a11y-waivers.json` with a reason, an owner, and an end date; it then shows as Waived instead of failing, and comes back when the date passes.
+- **A reason on every verdict, and waivers.** Every finding says why it got its result. A finding you have decided to accept goes in `a11y-waivers.json` with a reason, an owner, and an end date; it then shows as Waived instead of failing, and comes back when the date passes. Only failures and advisories can be waived, and a waiver without an end date written as YYYY-MM-DD stops the run with an error.
 
 ```json
 { "waivers": [ { "rule": "color-contrast", "selector": "#legacy-footer", "reason": "Footer is replaced in March", "owner": "web team", "expires": "2027-03-31" } ] }

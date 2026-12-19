@@ -12,6 +12,13 @@ import { writeHtmlReport } from "./reporting.mjs";
 import { writeViolations } from "./violations.mjs";
 import { loadWaivers } from "./verdicts.mjs";
 
+// One tree baseline file per page. Pages can differ only by query string, and /a/b and /a_b read the same
+// once cleaned, so a short hash of the whole path and query keeps every name apart.
+export function baselineName(address) {
+  const readable = (address.pathname.replace(/^\/|\/$/g, "") || "home").replace(/[^\w.-]+/g, "_").slice(0, 80);
+  return `${readable}-${createHash("sha256").update(address.pathname + address.search).digest("hex").slice(0, 8)}.yml`;
+}
+
 const workers = 3;
 
 // Generated numbers in ids change on every load and must not look like a new problem.
@@ -138,7 +145,7 @@ async function main() {
           ...common, url: address, target: address.origin + address.pathname, source: join(folder, `page-${index + 1}.json`),
           browserName: "chromium", interact, submitForms: values["submit-empty-forms"], openStates: true, waivers,
           explore: explore.presses, exploreSeed: explore.seed,
-          ariaBaseline: values["aria-baselines"] && join(values["aria-baselines"], `${(address.pathname.replace(/^\/|\/$/g, "") || "home").replace(/[^\w.-]+/g, "_")}.yml`),
+          ariaBaseline: values["aria-baselines"] && join(values["aria-baselines"], baselineName(address)),
           updateAria: values["update-aria-baselines"], aiJudgment,
         });
         console.log(`${name}: ${runs[index].result}`);

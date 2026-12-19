@@ -17,3 +17,13 @@ test("with something open, Escape is tried more often", () => {
   const closed = Array.from({ length: 400 }, () => pickKey(closedRandom)).filter((key) => key === "Escape").length;
   assert.ok(open > closed * 2, `${open} vs ${closed}`);
 });
+
+test("every press takes the same number of random draws, whatever the page state", () => {
+  let draws = 0;
+  const counting = () => { draws++; return 0.3; };
+  for (const state of [{}, { fresh: true }, { somethingOpen: true }, { fresh: true, somethingOpen: true }]) {
+    draws = 0;
+    pickKey(counting, state);
+    assert.equal(draws, 3, JSON.stringify(state));
+  }
+});

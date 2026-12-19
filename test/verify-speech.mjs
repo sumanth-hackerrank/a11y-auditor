@@ -34,9 +34,9 @@ const patterns = {
   "sr-voice-control-name": ["<button aria-label='Open catalogue search'>Search</button>", "<button>Search the catalogue</button><button aria-label='Search'>Search</button><button aria-label='Search the catalogue'>Search</button>"],
   "sr-language-name": ["<button aria-label='खोजें'>🔍</button>", "<button aria-label='खोजें' lang='hi'>🔍</button>"],
   "sr-direction": ["<p lang='ar'>مرحبا بكم في متجرنا الجديد، افتح 2024!</p>", "<p lang='ar' dir='rtl'>مرحبا بكم في متجرنا الجديد، افتح 2024!</p>"],
-  "sr-paste-blocked": ["<form><label>Password <input type='password' autocomplete='current-password' onpaste='return false'></label></form>", "<form><label>Password <input type='password' autocomplete='current-password'></label></form>"],
+  "sr-paste-blocked": ["<form><label>Password <input type='password' autocomplete='current-password' onpaste='return false'></label></form>", "<form><label>Password <input type='password' autocomplete='current-password'></label><label>Code <input name='otp' autocomplete='one-time-code' onpaste='event.preventDefault(); this.value = event.clipboardData.getData(\"text\")'></label><label><input type='checkbox' name='stay-login'> Keep me signed in</label></form>"],
   "sr-autocomplete-missing": ["<form><label>Username <input name='username'></label></form>", "<form><label>Username <input name='username' autocomplete='username'></label></form>"],
-  "sr-cognitive-test": ["<form><label>What is 3 + 4? <input name='sum'></label></form>", "<form><label>What is 3 + 4? <input name='sum'></label><button type='button'>Email me a code instead</button></form>"],
+  "sr-cognitive-test": ["<form><label>What is 3 + 4? <input name='sum'></label><p><a href='/help'>Help</a></p></form>", "<form><label>What is 3 + 4? <input name='sum'></label><button type='button'>Email me a code instead</button></form><p>Solve the equation shown below.</p><p>What is the size of the picture frame?</p>"],
   "sr-language-page": [`<p>${long}. ${long}.</p>`, "<p>This is the page that you read with a screen reader, and it is in the language that the page declares for you.</p>", "fr"],
 };
 // Seeded in verify-interact.mjs, in the practice site that npm run selftest checks, or in the patterns above.

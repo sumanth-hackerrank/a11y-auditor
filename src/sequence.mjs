@@ -57,7 +57,7 @@ export function readContext() {
     focused: true,
     tag: element.tagName.toLowerCase(),
     id: element.id || undefined,
-    html: element.cloneNode(false).outerHTML.slice(0, 600),
+    html: element.outerHTML.slice(0, 600),
     role: element.getAttribute("role") || undefined,
     visibleLabel,
     accessibleName,

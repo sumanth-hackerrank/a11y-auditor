@@ -105,12 +105,20 @@ export const rubricFor = (checkpoint) => rubrics[checkpoint] ?? rubrics[String(c
 // example a name that only says "button" or repeats itself, and suggests a better one.
 export async function reviewAnnouncement({ model, screenReader, speech, context = "", checkpoint = "4.1.2.a", timeoutMs = 45_000 }) {
   const rubric = rubricFor(checkpoint);
+  // A status message is not a control: it has no role or state to judge, only whether its words are clear.
+  const message = String(checkpoint).startsWith("4.1.3");
   return generateJson({
     model, timeoutMs, maxOutputTokens: 1000, schema: reviewSchema,
     system: [
-      "You review what a screen reader announced when keyboard focus reached a control.",
-      "Judge whether a blind user could tell what the control is, what it does, and its state.",
-      "List concrete problems such as a missing or vague name, a name that repeats the role, or a missing state. Leave the list empty when there are none.",
+      ...(message ? [
+        "You review what a screen reader announced when a status message appeared on the page, without focus moving.",
+        "Judge whether a blind user would understand what happened from the announcement alone.",
+        "List concrete problems such as a vague, cut off, or repeated message. Do not ask for a role or state. Leave the list empty when there are none.",
+      ] : [
+        "You review what a screen reader announced when keyboard focus reached a control.",
+        "Judge whether a blind user could tell what the control is, what it does, and its state.",
+        "List concrete problems such as a missing or vague name, a name that repeats the role, or a missing state. Leave the list empty when there are none.",
+      ]),
       "Suggest a better announcement in the screen reader's style, or an empty string when none is needed.",
       ...(rubric.length ? ["Check it against each point of this rubric, and list each point it misses as a problem:", ...rubric.map((point, index) => `${index + 1}. ${point}`)] : []),
     ].join(" "),
