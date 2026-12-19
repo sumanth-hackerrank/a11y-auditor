@@ -39,6 +39,8 @@ jobs:
         if: contains(env.A11Y_REVIEW_MODELS, 'ollama:')
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
+          # The installer starts Ollama as a service with its default 4096-token context; run our own instead.
+          sudo systemctl stop ollama 2>/dev/null || true
           (OLLAMA_CONTEXT_LENGTH=8192 ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &)
           for attempt in $(seq 1 30); do curl -sf http://127.0.0.1:11434/api/version && break; sleep 2; done
           for spec in $(echo "$A11Y_REVIEW_MODELS" | tr ',' ' '); do
