@@ -190,13 +190,15 @@ async function readPageByText(page, reader, { limit }) {
   const heard = async (pattern) => (await reader.spokenPhraseLog()).some((phrase) => pattern.test(phrase));
   await reader.cursorPrevious?.();
   let started = false;
+  const sample = [];
   for (let attempt = 0; attempt < 4 && !started; attempt++) {
     await reader.clearSpokenPhraseLog();
     await reader.cursorNext();
     const wait = Date.now() + 2000;
     while (Date.now() < wait && !(started = await heard(/reading check starts/i))) await delay(100);
+    sample.push(...maximalPhrases(await reader.spokenPhraseLog()));
   }
-  if (!started) throw new Error("The screen reader did not reach the start of the page. Keep the browser window in front and leave the keyboard alone.");
+  if (!started) throw new Error(`The screen reader did not reach the start of the page. Keep the browser window in front and leave the keyboard alone. It said: ${JSON.stringify(sample.slice(0, 8).map((phrase) => phrase.slice(0, 80)))}.`);
   const items = [];
   let end = "limit";
   let quiet = 0;

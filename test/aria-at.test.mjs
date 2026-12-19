@@ -72,6 +72,8 @@ test("recall counts the words a person heard that the capture also holds", () =>
   assert.equal(recall("Lettuce check box not checked", "Lettuce check box checked"), 0.8);
   assert.equal(recall("\uFFFCLettuce", "Lettuce"), 1);
   assert.equal(recall("", "anything"), null);
+  assert.equal(recall("Print Page button\nYou are currently on a button. To click this button, press Control-Option-Space.", "Print Page button"), 1);
+  assert.equal(judgeAssertion("Role 'checkbox' is conveyed", "Lettuce You are currently on a checkbox."), false);
   assert.deepEqual(maximalPhrases(["Report saved", "Report saved. Undo", "Undo", " Report saved. Undo "]), ["Report saved. Undo"]);
 });
 

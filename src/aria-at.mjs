@@ -196,12 +196,16 @@ export function humanResults(reports) {
 
 export const scenarioKey = (directory, scenario) => `${directory}|${scenario.title.trim().toLowerCase()}|${scenario.key}`;
 
+// VoiceOver adds usage hints, such as "You are currently on a button. To click this button, press
+// Control-Option-Space." Testers often recorded them, but they are not part of the announcement.
+export const withoutHints = (text) => (text ?? "").replace(/You are currently (?:on|in)\b[\s\S]*$/i, "").trim();
+
 // Speech words, ignoring punctuation, case, and the replacement character some testers pasted.
 export const wordsOf = (text) => (text ?? "").normalize("NFKC").toLowerCase().replace(/[\uFFFC\uFFFD]/g, " ").match(/[\p{L}\p{N}]+/gu) ?? [];
 
 // How much of what the person heard the automation also captured, counting repeated words.
 export function recall(human, captured) {
-  const expected = wordsOf(human);
+  const expected = wordsOf(withoutHints(human));
   if (!expected.length) return null;
   const pool = new Map();
   for (const word of wordsOf(captured)) pool.set(word, (pool.get(word) ?? 0) + 1);
@@ -244,7 +248,8 @@ const anyPhrase = (speech, list) => list.some((phrase) => containsPhrase([speech
 
 // A transparent stand-in for a person: decides an ARIA-AT assertion from speech text alone, the way
 // this project checks control speech. Returns null when it cannot judge the assertion.
-export function judgeAssertion(statement, speech) {
+export function judgeAssertion(statement, spoken) {
+  const speech = withoutHints(spoken);
   const text = statement.split("|")[0].trim();
   const negative = /\bis not conveyed\b/i.test(text);
   const quoted = [...text.matchAll(/'([^']+)'/g)].map(([, value]) => value.trim());
@@ -325,7 +330,7 @@ export function markdownReport({ at, summary, rows, meta }) {
     "| Plan | Test | Key | Human output | Captured | Recall |",
     "| --- | --- | --- | --- | --- | --- |",
     ...rows.filter((row) => row.human).sort((a, b) => (a.recall ?? 0) - (b.recall ?? 0)).slice(0, 25).map((row) =>
-      `| ${row.directory} | ${row.title} | ${row.key} | ${row.human.output.replaceAll("|", "/").slice(0, 140)} | ${(row.error ? `error: ${row.error}` : row.captured.join(" / ")).replaceAll("|", "/").slice(0, 140)} | ${percent(row.recall)} |`),
+      `| ${row.directory} | ${row.title} | ${row.key} | ${withoutHints(row.human.output).replace(/\s+/g, " ").replaceAll("|", "/").slice(0, 140)} | ${(row.error ? `error: ${row.error}` : row.captured.join(" / ")).replaceAll("|", "/").slice(0, 140)} | ${percent(row.recall)} |`),
     "",
     "</details>",
     "",
@@ -441,7 +446,8 @@ async function main() {
         fromCapture: row.captured.length ? judgeAssertion(text, speech) : false, fromAi: aiVerdicts?.[item]?.conveyed ?? null,
       }));
       rows.push(row);
-      console.log(`${index + 1}/${queue.length} ${scenario.directory} | ${scenario.title} | ${scenario.key} | recall ${row.recall === null ? "n/a" : row.recall.toFixed(2)} | heard: ${row.error ? `error ${row.error}` : row.captured.join(" / ")} | person heard: ${scenario.human.output}`);
+      const flat = (text) => text.replace(/\s+/g, " ").trim();
+      console.log(`${index + 1}/${queue.length} ${scenario.directory} | ${scenario.title} | ${scenario.key} | recall ${row.recall === null ? "n/a" : row.recall.toFixed(2)} | heard: ${row.error ? `error ${row.error}` : flat(row.captured.join(" / "))} | person heard: ${flat(withoutHints(scenario.human.output))}`);
     }
     await context.close();
   } finally {
