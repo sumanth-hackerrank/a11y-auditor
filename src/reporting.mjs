@@ -6,6 +6,7 @@ import { speechCheckpoints } from "./speech-rules.mjs";
 import { trendChart } from "./history.mjs";
 import { dirname, relative, resolve, sep } from "node:path";
 import { shortClock, webVtt } from "./video.mjs";
+import { coverageMap, loadAgreement } from "./coverage-map.mjs";
 
 const escape = (value) => String(value ?? "—").replace(/[&<>"']/g, (char) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -88,7 +89,7 @@ async function renderInstance(check, step, source, shared) {
   return `<li class="instance ${escape(check.result)}" data-result="${escape(check.result)}">
     ${await elementFigure(step, source)}
     <div class="facts">
-      <p class="summary">${badge(check.result)}${check.change === "new" ? '<span class="badge new">New</span>' : ""}${lead ? ` ${escape(lead)}` : ""}${watch(step)}</p>
+      <p class="summary">${badge(check.result)}${check.change === "new" ? '<span class="badge new">New</span>' : ""}${check.ai ? '<span class="badge new">AI finding</span>' : ""}${lead ? ` ${escape(lead)}` : ""}${watch(step)}</p>
       ${details.length ? list(details, "ul") : ""}
       ${targets.length ? `<p class="where"><span>${axe && targets.length > 1 ? "Element inside frames" : targets.length > 1 ? "Elements" : "Element"}</span> ${targets.map((target) => `<code>${escape(target)}</code>`).join(" ")}</p>` : ""}
       ${check.state ? `<p class="where"><span>Shown after pressing</span> ${(check.states ?? [check.state]).map((name) => `<code>${escape(name)}</code>`).join(" ")}</p>` : ""}
@@ -437,8 +438,20 @@ export async function writeHtmlReport(output, entries, title = "Accessibility au
   }
 }
 
+// What the auditor can and cannot decide, for every WCAG 2.2 A and AA criterion.
+async function coverageSection() {
+  const map = coverageMap(await loadAgreement());
+  const names = { full: "Fully automated", partial: "Partly automated", judgment: "Needs judgment" };
+  const count = (coverage) => map.filter((entry) => entry.coverage === coverage).length;
+  return `<section class="run" id="coverage-map" aria-labelledby="coverage-map-title"><header class="run-head"><h2 id="coverage-map-title" tabindex="-1">What this audit covers</h2>
+    <p class="meta">Of the ${map.length} WCAG 2.2 A and AA criteria, ${count("full")} are fully automated, ${count("partial")} partly automated, and ${count("judgment")} need a person's judgment. A criterion with no finding here is not a pass unless it is fully automated.</p></header>
+    <details><summary>All ${map.length} criteria</summary><table><caption>Coverage of WCAG 2.2 A and AA</caption><thead><tr><th scope="col">Criterion</th><th scope="col">Coverage</th><th scope="col">How</th><th scope="col">AI check</th></tr></thead>
+    <tbody>${map.map((entry) => `<tr><th scope="row">${escape(entry.id)} ${escape(entry.title)} (${escape(entry.level)})</th><td>${escape(names[entry.coverage])}</td><td>${escape(entry.how)}</td><td>${entry.ai.map((check) => escape(`${check.rule}: ${check.agreement === null ? "not measured yet" : `${Math.round(check.agreement * 100)}% agreement`}, ${check.status}`)).join("<br>") || "none"}</td></tr>`).join("")}</tbody></table></details></section>`;
+}
+
 async function writeReport(output, entries, title, { workbook, overview, history, redact }) {
   const runs = await Promise.all(entries.map((entry, index) => renderRun(entry, index, history, dirname(resolve(output)))));
+  const coverage = await coverageSection();
   const evidence = entries.map(({ run }) => run);
   const excel = workbook ? (await readFile(workbook)).toString("base64") : null;
   const bundle = workbook ? (await evidenceBundle(entries)).toString("base64") : null;
@@ -446,7 +459,8 @@ async function writeReport(output, entries, title, { workbook, overview, history
   const kinds = [...new Set(results)].sort((a, b) => rank(ranks, a) - rank(ranks, b));
   const filter = (value, name, total) => `<button type="button" data-filter="${escape(value)}" aria-pressed="${value === "all"}"><span>${name}</span> <span>${total}</span></button>`;
   const contents = runs.map(({ contents: items, prefix }, index) => `${runs.length > 1 ? `<h2><a href="#${prefix}">${escape(entries[index].run.case)}</a></h2>` : "<h2>Contents</h2>"}
-    <ul class="contents">${items.map(({ anchor, title: name, count }) => `<li><a href="#${anchor}"><span>${escape(name)}</span> <span>${count}</span></a></li>`).join("")}</ul>`).join("");
+    <ul class="contents">${items.map(({ anchor, title: name, count }) => `<li><a href="#${anchor}"><span>${escape(name)}</span> <span>${count}</span></a></li>`).join("")}</ul>`).join("")
+    + '<h2>Coverage</h2><ul class="contents"><li><a href="#coverage-map"><span>What this audit covers</span> <span>55</span></a></li></ul>';
   await writeText(output, `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; media-src 'self' file: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
@@ -461,7 +475,7 @@ ${bundle ? `<a download="violations-with-screenshots.zip" href="data:application
 <div class="filters" role="group" aria-labelledby="filter-title">${filter("all", "All results", results.length)}${kinds.map((kind) => filter(kind, resultName(kind), results.filter((result) => result === kind).length)).join("")}</div>
 <label class="search">Search results<input id="search" type="search" autocomplete="off"></label><p id="shown" role="status"></p><p id="copied" class="sr-only" role="status"></p>
 ${contents}</nav>
-<main id="findings" tabindex="-1">${overview ? renderOverview(overview, runs) : ""}${runs.map(({ body }) => body).join("\n")}</main></div>
+<main id="findings" tabindex="-1">${overview ? renderOverview(overview, runs) : ""}${runs.map(({ body }) => body).join("\n")}${coverage}</main></div>
 <script id="evidence-json" type="application/json">${JSON.stringify(evidence, null, 2).replaceAll("<", "\\u003c")}</script>
 <script>${client}</script></body></html>\n`);
 }

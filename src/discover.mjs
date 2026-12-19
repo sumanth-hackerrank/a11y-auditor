@@ -9,6 +9,9 @@ import { captureStep } from "./capture.mjs";
 import { explore } from "./explorer.mjs";
 import { checkAriaSnapshot } from "./aria-snapshot.mjs";
 import { checkPdfs } from "./pdf-check.mjs";
+import { judge, judgmentFindings, judgmentItems } from "./ai-judgment.mjs";
+import { loadAgreement } from "./coverage-map.mjs";
+import { resolveAi } from "./ai-models.mjs";
 import { finishVideo, startVideo, videoSettings } from "./video.mjs";
 import { redactEvidence } from "./evidence.mjs";
 import { readJson, supportedUrl, writeJson } from "./files.mjs";
@@ -215,7 +218,7 @@ export function requireTestSite(session, testSite, address) {
 
 // Scans one page in one state. The caller saves the result.
 export async function scanState(browser, state, { url, target, source, browserName, restricted, role, session, live = true, ready, tabLimit = 120,
-  keepCookies = false, denyPermissions = false, interact = false, submitForms = false, openStates = false, waivers = [], video: videoConfig = videoSettings(), explore: presses = 0, exploreSeed = 1, ariaBaseline = null, updateAria = false }) {
+  keepCookies = false, denyPermissions = false, interact = false, submitForms = false, openStates = false, waivers = [], video: videoConfig = videoSettings(), explore: presses = 0, exploreSeed = 1, ariaBaseline = null, updateAria = false, aiJudgment = null }) {
   const run = runRecord(state.name, target, browser, browserName, restricted, role);
   if (openStates) placed.add(run);
   const context = await browser.newContext({ locale: "en-US", storageState: session });
@@ -297,6 +300,25 @@ export async function scanState(browser, state, { url, target, source, browserNa
       run.coverage += ` The interaction check opened ${tried.menus} menus, activated ${tried.controls} controls, and submitted ${tried.forms} empty forms.${openStates ? ` It scanned ${tried.opened} opened parts of the page.` : ""} It blocked ${tried.blocked} outgoing requests.`;
       if (tried.untried || tried.failed) run.review.push({ id: "interaction-check", help: "Some controls could not be activated or exceeded the limit. They are untested.", count: tried.untried + tried.failed });
     }
+    // AI checks for judgment checkpoints: advisory AI findings with evidence and confidence.
+    if (aiJudgment && !restricted) {
+      video?.phase("AI checks: alt text, link purpose, headings, labels");
+      const items = await judgmentItems(page).catch(() => []);
+      const text = items.filter((item) => item.kind !== "image");
+      const pictures = items.filter((item) => item.kind === "image");
+      const folder = source.replace(/\.json$/i, "-ai");
+      const answers = [
+        ...(await judge(text, aiJudgment.text, { page })).results,
+        ...(await judge(pictures, aiJudgment.vision ?? aiJudgment.text, { page, folder })).results,
+      ];
+      const { agreement = {} } = await loadAgreement();
+      for (const finding of judgmentFindings(answers, { model: (pictures.length && aiJudgment.vision ? aiJudgment.vision : aiJudgment.text).label, agreement })) {
+        await recordSpeech(page, run, source, { ...finding, frame: page.mainFrame() });
+        const check = run.checks.at(-1);
+        check.ai = finding.ai;
+      }
+      run.coverage += ` AI checks judged ${items.length} images, links, headings, and labels; their findings are advisory.`;
+    }
     if (presses && !state.actions.length) {
       video?.phase("Keyboard explorer (in a separate window, not in this video)");
       const explored = await explore(browser, { url: url.href, ready, storageState: session, presses, seed: exploreSeed,
@@ -323,6 +345,14 @@ export async function scanState(browser, state, { url, target, source, browserNa
   return run;
 }
 
+// The models for the AI checks: A11Y_AI_PROVIDER and A11Y_AI_MODEL, and A11Y_VISION_MODEL for images.
+export async function judgmentModels(env = process.env) {
+  const text = await resolveAi(env, { autoByDefault: true });
+  if (!text.model) throw new Error(`--ai-judgment needs an AI model: ${text.reason}`);
+  const vision = env.A11Y_VISION_MODEL ? await resolveAi({ ...env, A11Y_AI_MODEL: env.A11Y_VISION_MODEL }, { autoByDefault: true }) : null;
+  return { text, vision: vision?.model ? vision : null };
+}
+
 // --explore N presses N random keys after the scan; the same --explore-seed replays the same keys.
 export function exploreOptions(values) {
   const presses = Number(values.explore ?? 0);
@@ -342,6 +372,7 @@ async function main() {
     interact: { type: "boolean" }, "submit-empty-forms": { type: "boolean" },
     "storage-state": { type: "string" }, role: { type: "string" }, "test-site": { type: "string" }, waivers: { type: "string" },
     explore: { type: "string" }, "explore-seed": { type: "string" }, "aria-baseline": { type: "string" }, "update-aria-baseline": { type: "boolean" },
+    "ai-judgment": { type: "boolean" },
   } });
   if (!values.url && !values["fixture-fault"]) throw new Error("Pass --url or --fixture-fault.");
   const session = values["storage-state"];
@@ -376,7 +407,7 @@ async function main() {
         waivers: await loadWaivers(values.waivers ?? "a11y-waivers.json"),
         explore: exploreOptions(values).presses, exploreSeed: exploreOptions(values).seed,
         ariaBaseline: values["aria-baseline"] && (states.length > 1 ? values["aria-baseline"].replace(/(\.ya?ml)?$/i, `-${entries.length + 1}.yml`) : values["aria-baseline"]),
-        updateAria: values["update-aria-baseline"],
+        updateAria: values["update-aria-baseline"], aiJudgment: values["ai-judgment"] ? await judgmentModels() : null,
       });
       const saved = redactEvidence(run, restricted);
       entries.push({ run: saved, source });

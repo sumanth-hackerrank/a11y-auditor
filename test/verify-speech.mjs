@@ -43,7 +43,9 @@ const patterns = {
 const interactRules = ["sr-change-silent", "sr-message-silent", "nav-ambiguous-links", "sr-abbreviation", "sr-decorative-alt", "sr-link-as-button", "sr-no-bypass", "sr-opened-silently", "sr-dialog-role",
   "sr-dialog-focus", "sr-form-message-silent", "sr-error-not-identified", "sr-error-not-associated", "sr-state-not-updated", "sr-route-focus",
   // Needs veraPDF, so its report reading is unit-tested instead (test/pdf-check.test.mjs).
-  "pdf-not-accessible", "sr-reading-jump", "sr-text-not-read", "sr-control-not-read", "sr-read-without-name", "sr-image-not-read", ...Object.keys(speechRules).filter((rule) => rule.startsWith("kb-")), ...Object.keys(patterns).map((key) => key.split(" ")[0])];
+  "pdf-not-accessible",
+  // AI findings are measured against expert verdicts by src/judgment-agreement.mjs instead.
+  ...Object.keys(speechRules).filter((rule) => speechRules[rule].ai), "sr-reading-jump", "sr-text-not-read", "sr-control-not-read", "sr-read-without-name", "sr-image-not-read", ...Object.keys(speechRules).filter((rule) => rule.startsWith("kb-")), ...Object.keys(patterns).map((key) => key.split(" ")[0])];
 const browser = await chromium.launch();
 async function scan(query, prepare) {
   const page = await browser.newPage();

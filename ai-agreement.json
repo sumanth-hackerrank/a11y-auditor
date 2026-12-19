@@ -1,0 +1,7 @@
+{
+  "about": "The last measured agreement of each AI judgment check with expert verdicts, from the ai-judgment workflow (JUDGMENT_SUMMARY). Update it from a run; the coverage map and the report read it. A kind marked automated here must stay automated, or CI fails.",
+  "measured": null,
+  "models": null,
+  "agreement": {},
+  "status": {}
+}
