@@ -464,6 +464,11 @@ async function main() {
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `${markdown}\n`);
   console.log(markdown);
   console.log(`ACCURACY_SUMMARY ${JSON.stringify({ at, ...summary })}`);
+  for (const row of rows) {
+    for (const item of row.assertions.filter((entry) => typeof entry.fromCapture === "boolean" && entry.fromCapture !== entry.human)) {
+      console.log(`DISAGREE ${at} | ${row.directory} | ${row.title} | ${item.text} | person: ${item.human} | phrase check on their output: ${item.fromHumanOutput} | on capture: ${item.fromCapture} | person heard: ${withoutHints(row.human.output).replace(/\s+/g, " ")} | captured: ${row.captured.join(" / ").replace(/\s+/g, " ")}`);
+    }
+  }
   process.exitCode = summary.captured === 0 ? 2 : 0;
 }
 
