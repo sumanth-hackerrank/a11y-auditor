@@ -18,7 +18,8 @@ export function grade(manifest, found) {
   const pages = manifest.pages.map((entry) => {
     const rules = found[entry.page] ?? { findings: [], error: "not run" };
     // Any reported finding counts as a catch, a best-practice one included; clean pages only fail on fail or needs-review.
-    const raised = new Set(rules.findings.map((finding) => finding.id));
+    // With by, only that tool's findings count for the planted bug.
+    const raised = new Set(rules.findings.filter((finding) => entry.clean || !entry.by || finding.foundBy === entry.by).map((finding) => finding.id));
     if (entry.clean) {
       const falsePositives = rules.findings.filter((finding) => ["fail", "needs-review"].includes(finding.result)).map((finding) => finding.id);
       return { ...entry, raised: [...raised], ok: !rules.error && !falsePositives.length, falsePositives, error: rules.error };
@@ -46,7 +47,7 @@ export function gradeMarkdown(result, label = process.platform) {
 }
 
 async function main() {
-  const { values } = parseArgs({ options: { output: { type: "string", default: "results/selftest" }, page: { type: "string" } } });
+  const { values } = parseArgs({ options: { output: { type: "string", default: "results/selftest" }, page: { type: "string" }, "update-snapshots": { type: "boolean" } } });
   const manifest = JSON.parse(await readFile(join(folder, "manifest.json"), "utf8"));
   const output = resolve(values.output);
   await mkdir(output, { recursive: true });
@@ -61,9 +62,14 @@ async function main() {
       try {
         const run = await scanState(browser, { name: entry.page, actions: [] }, {
           url, target: entry.page, source, browserName: "chromium", restricted: false, role: "practice", live: false, interact: true, tabLimit: 80,
+          explore: entry.explore ? 80 : 0, exploreSeed: 1,
+          ariaBaseline: join(folder, "snapshots", entry.page.replace(/\.html$/, ".yml")), updateAria: values["update-snapshots"],
         });
         await writeFile(source, JSON.stringify(run, null, 2));
-        found[entry.page] = { findings: run.checks.filter((check) => check.rule).map((check) => ({ id: check.id, result: check.result, fix: check.suggestedFix?.template, verified: check.suggestedFix?.verified })), error: run.errors?.join("; ") || null };
+        // The practice pages' trees are committed, so a change to a page, or to how the browser exposes it, shows up.
+        if (run.ariaTree?.created && process.env.CI) console.log(`ARIA_SNAPSHOT_BEGIN ${entry.page}\n${await readFile(join(folder, "snapshots", entry.page.replace(/\.html$/, ".yml")), "utf8")}ARIA_SNAPSHOT_END`);
+        if (run.ariaTree?.changes?.length) run.errors = [...run.errors ?? [], `the accessibility tree changed: ${run.ariaTree.changes.slice(0, 6).join(" | ")}`];
+        found[entry.page] = { findings: run.checks.filter((check) => check.rule).map((check) => ({ id: check.id, result: check.result, foundBy: check.foundBy, fix: check.suggestedFix?.template, verified: check.suggestedFix?.verified })), error: run.errors?.join("; ") || null };
       } catch (error) {
         found[entry.page] = { findings: [], error: error.message };
       }

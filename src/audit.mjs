@@ -6,17 +6,20 @@ import { chromium, firefox, webkit } from "playwright";
 import { auditResult, checkpoints, containsPhrase, defaultCoverage, matchesControlSpeech, planSchema, summarize } from "./checkpoints.mjs";
 import { readJson, supportedUrl, writeJson } from "./files.mjs";
 import { createReader } from "./screen-readers.mjs";
+import { virtualReader } from "./virtual-reader.mjs";
 import { writeHtmlReport } from "./reporting.mjs";
 import { writeViolations } from "./violations.mjs";
 import { bannerNote, grantPermissions, mediaArguments, passCookieNotice } from "./consent.mjs";
 import { captureStep } from "./capture.mjs";
 import { redactEvidence } from "./evidence.mjs";
+import { finishVideo, startVideo, videoSettings } from "./video.mjs";
 import { focusMapRecorder } from "./focus-map.mjs";
 import { sequenceChecks, sequenceFindings, stepContext } from "./sequence.mjs";
 import { resolveAi } from "./ai-models.mjs";
 import { runVision } from "./vision.mjs";
 import { checkBaseline, driftChecks } from "./baseline.mjs";
 import { addSuggestedFixes } from "./fixes.mjs";
+import { addReasons, applyWaivers, loadWaivers } from "./verdicts.mjs";
 import { activeFocus, ariaEvidence, checkSemantics, hasTargetFocus, locate, stableFocus } from "./focus.mjs";
 
 const fixture = new URL("../fixtures/candidates.html", import.meta.url);
@@ -331,6 +334,10 @@ function stepElement(step, failedId) {
 async function recordStep(page, reader, step, index, report, reportPath, timing, journey, map) {
   const entry = { number: index + 1, key: stepName(step), startedAt: new Date().toISOString(), before: null, after: null };
   const started = Date.now();
+  if (journey.video) {
+    entry.videoAt = journey.video.now();
+    await journey.video.chapter(`Step ${entry.number}: ${entry.key}`);
+  }
   report.navigation.push(entry);
   try {
     entry.before = await focusLabel(page);
@@ -371,22 +378,26 @@ async function recordStep(page, reader, step, index, report, reportPath, timing,
     entry.durationMs = Date.now() - started;
     const failed = report.checks.find((check) => check.step === entry.number && check.result === "fail");
     const target = stepElement(step, failed?.id);
-    await captureStep(page, entry, {
-      locator: target && locate(page, target), run: report, report: reportPath,
-      viewport: report.vision?.enabled || ["fail", "runner-error"].includes(entry.result),
-    });
-    await map?.step(entry);
+    const capture = async () => {
+      await captureStep(page, entry, {
+        locator: target && locate(page, target), run: report, report: reportPath,
+        viewport: report.vision?.enabled || ["fail", "runner-error"].includes(entry.result),
+      });
+      await map?.step(entry);
+    };
+    await (journey.video ? journey.video.hidden(capture) : capture());
   }
 }
 
-export function createAuditSession({ browserOnly = false, macDriver = "applescript", browserName = "chromium" } = {}) {
+export function createAuditSession({ browserOnly = false, macDriver = "applescript", browserName = "chromium", readerKind = "native" } = {}) {
   let browser;
   let reader;
   let opening;
   async function start() {
-    if (!browserOnly) reader = await createReader(process.platform, macDriver);
+    // The virtual reader predicts speech in the page, so it needs no desktop and runs on Linux too.
+    if (!browserOnly) reader = readerKind === "virtual" ? virtualReader() : await createReader(process.platform, macDriver);
     if (!Object.hasOwn(drivers, browserName)) throw new Error("Use chromium, firefox, or webkit for --browser.");
-    browser = await drivers[browserName].launch({ headless: browserOnly, args: mediaArguments(browserName) });
+    browser = await drivers[browserName].launch({ headless: browserOnly || readerKind === "virtual", args: mediaArguments(browserName) });
     await reader?.start();
     return { browser, reader };
   }
@@ -423,7 +434,9 @@ export async function runAudit(values, sharedSession) {
   }
 
   const browserOnly = values["browser-only"] ?? false;
-  const readerName = browserOnly ? "browser-only" : { darwin: "voiceover", win32: "nvda" }[process.platform];
+  const readerKind = values.reader ?? "native";
+  if (!["native", "virtual"].includes(readerKind)) throw new Error("--reader must be native or virtual.");
+  const readerName = browserOnly ? "browser-only" : readerKind === "virtual" ? "virtual" : { darwin: "voiceover", win32: "nvda" }[process.platform];
   const reportPath = resolve(values.report ?? `results/${readerName ?? "unsupported"}.json`);
   const htmlPath = resolve(values.html ?? `${reportPath.replace(/\.json$/i, "")}.html`);
   const workbookPath = resolve(values.xlsx ?? `${reportPath.replace(/\.json$/i, "")}-violations.xlsx`);
@@ -455,10 +468,12 @@ export async function runAudit(values, sharedSession) {
     errors: [],
   };
 
-  const session = sharedSession ?? createAuditSession({ browserOnly, macDriver, browserName });
+  const session = sharedSession ?? createAuditSession({ browserOnly, macDriver, browserName, readerKind });
+  const videoConfig = videoSettings(process.env, values);
   let context;
   let map;
   let reader;
+  let video = null;
   try {
     let browser;
     ({ browser, reader } = await session.open());
@@ -478,8 +493,11 @@ export async function runAudit(values, sharedSession) {
     if (values.ready) await page.locator(values.ready).waitFor({ state: "visible", timeout: timing.readyMs });
     map = focusMapRecorder(page, { enabled: report.evidenceMode !== "restricted" && !values["no-focus-map"], log: (message) => report.errors.push(message) });
     await map.start();
+    // No video when evidence is private: a video shows everything the page showed.
+    if (videoConfig.mode !== "off" && report.evidenceMode === "restricted") report.review = [...report.review ?? [], { id: "video-off", help: "No video was recorded, because evidence from signed-in or private pages is kept out of the report.", count: 1 }];
+    else video = await startVideo(page, videoConfig, { file: `${reportPath.replace(/\.json$/i, "")}-video.webm`, redact: values["redact-screenshots"], realReader: Boolean(reader), log: (message) => report.errors.push(message) });
     await page.bringToFront();
-    const journey = { focus: null, stop: false, readerSuspect: false };
+    const journey = { focus: null, stop: false, readerSuspect: false, video };
     for (const [index, step] of plan.steps.entries()) {
       if (journey.stop) break;
       await recordStep(page, reader, step, index, report, reportPath, timing, journey, map);
@@ -498,6 +516,7 @@ export async function runAudit(values, sharedSession) {
   } catch (error) {
     report.errors.push(errorMessage(error));
   } finally {
+    await video?.stop();
     await context?.close().catch((error) => report.errors.push(errorMessage(error)));
     if (!sharedSession) await session.close().catch((error) => report.errors.push(errorMessage(error)));
   }
@@ -528,6 +547,10 @@ export async function runAudit(values, sharedSession) {
     }
   }
   addSuggestedFixes(report.checks);
+  // A waived finding is kept and marked; a waiver whose date has passed counts for nothing.
+  const expired = applyWaivers(report, await loadWaivers(values.waivers ?? "a11y-waivers.json"));
+  for (const waiver of expired) report.review = [...report.review ?? [], { id: "waiver-expired", help: `The waiver for ${waiver.rule}${waiver.selector ? ` on ${waiver.selector}` : ""} ended on ${waiver.expires}: ${waiver.reason}`, count: 1 }];
+  addReasons(report.checks);
   report.checkpoints = summarize(report.checks);
   report.result = auditResult(report, report.required, browserOnly);
   if (values.baseline) {
@@ -541,6 +564,7 @@ export async function runAudit(values, sharedSession) {
     }
   }
   if (report.draft && report.result === "pass") report.result = "incomplete";
+  await finishVideo(video, report, reportPath, videoConfig);
   report.coverage = `Required checkpoint scope: ${report.required.join(", ")}. This result covers the authored journey.`;
 
   report.finishedAt = new Date().toISOString();
@@ -560,7 +584,7 @@ export async function runAudit(values, sharedSession) {
 if (import.meta.main) {
   try {
     const { values } = parseArgs({ options: Object.fromEntries([
-      ...["case", "url", "role", "ready", "storage-state", "mac-driver", "fault", "report", "html", "xlsx", "share-url", "artifact-base-url", "browser", "focus-ms", "settle-ms", "speech-ms", "status-ms", "ready-ms", "quiet-ms", "vision-batch", "baseline"].map((key) => [key, { type: "string" }]),
+      ...["case", "url", "role", "ready", "storage-state", "mac-driver", "fault", "report", "html", "xlsx", "share-url", "artifact-base-url", "browser", "focus-ms", "settle-ms", "speech-ms", "status-ms", "ready-ms", "quiet-ms", "vision-batch", "baseline", "reader", "waivers", "video", "video-size"].map((key) => [key, { type: "string" }]),
       ...["browser-only", "private-evidence", "allow-draft", "keep-cookies", "deny-permissions", "vision", "no-focus-map", "update-baseline", "redact-screenshots"].map((key) => [key, { type: "boolean" }]),
     ]) });
     process.exitCode = (await runAudit(values)).code;

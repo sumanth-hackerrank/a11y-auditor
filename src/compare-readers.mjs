@@ -68,7 +68,10 @@ if (import.meta.main) {
     const results = pairs.map(([a, b]) => ({ case: a.case, role: a.role, readers: [a.screenReader, b.screenReader], findings: compareRuns(a, b) }));
     await mkdir(values.output, { recursive: true });
     await writeFile(join(values.output, "compare.json"), JSON.stringify(results, null, 2));
-    const markdown = ["## NVDA and VoiceOver compared", "", ...(results.length ? results.map((result) => `### ${result.case} (${result.role})\n${result.findings.length ? result.findings.map((finding) => `- ${finding.summary}`).join("\n") : "Both readers conveyed the same name, role, state, and messages at every compared step."}`) : ["No journey was run on both readers."])].join("\n");
+    const readerLabel = (name) => ({ nvda: "NVDA", voiceover: "VoiceOver", virtual: "the virtual reader" })[name] ?? name ?? "reader";
+    const [first, second] = results[0]?.readers ?? ["nvda", "voiceover"];
+    const heading = `${readerLabel(first)} and ${readerLabel(second)} compared`;
+    const markdown = [`## ${heading.charAt(0).toUpperCase()}${heading.slice(1)}`, "", ...(results.length ? results.map((result) => `### ${result.case} (${result.role})\n${result.findings.length ? result.findings.map((finding) => `- ${finding.summary}`).join("\n") : "Both readers conveyed the same name, role, state, and messages at every compared step."}`) : ["No journey was run on both readers."])].join("\n");
     await writeFile(join(values.output, "compare.md"), `${markdown}\n`);
     if (process.env.GITHUB_STEP_SUMMARY) await writeFile(process.env.GITHUB_STEP_SUMMARY, `${markdown}\n`, { flag: "a" });
     console.log(markdown);

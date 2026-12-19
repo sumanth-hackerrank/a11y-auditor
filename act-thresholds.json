@@ -1,0 +1,4 @@
+{
+  "about": "CI fails when the auditor's rules do worse on W3C's ACT rules test cases than this. Raise the numbers as the rules improve; never lower them to make a run pass.",
+  "rules": {}
+}

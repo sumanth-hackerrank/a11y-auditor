@@ -245,6 +245,22 @@ export async function keyboardPass(page, { limit = 400 } = {}) {
     }
   }
 
+  // Windows high contrast (forced colors) removes box shadows and background colors, so a focus style
+  // made only of those disappears. Look again at controls that do show focus normally.
+  const shown = plain.filter((stop) => !silent.includes(stop)).slice(0, 12);
+  if (shown.length) {
+    await page.emulateMedia({ forcedColors: "active" });
+    try {
+      const lost = [];
+      for (const stop of shown) if (!await changesOnFocus(page, stop.index).catch(() => true)) lost.push(stop);
+      if (lost.length) {
+        await add("kb-no-indicator-forced-colors", lost.map(({ index }) => index), `In Windows high contrast mode, nothing changes on screen when ${lost.slice(0, 4).map(({ text }) => `"${text || "unnamed"}"`).join(", ")} receives focus.`);
+      }
+    } finally {
+      await page.emulateMedia({ forcedColors: "none" });
+    }
+  }
+
   const jumps = findJumps(stops.filter((stop) => !stop.hidden && !stop.frame && stop.text));
   for (let index = 0; index < jumps.length; index++) {
     const run = [jumps[index]];

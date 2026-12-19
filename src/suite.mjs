@@ -44,11 +44,14 @@ try {
       "keep-cookies": { type: "boolean" },
       "deny-permissions": { type: "boolean" },
       shard: { type: "string" },
+      reader: { type: "string" },
       baselines: { type: "string" },
       history: { type: "string" },
       "redact-screenshots": { type: "boolean" },
       "update-baseline": { type: "boolean" },
       cases: { type: "string" },
+      video: { type: "string" },
+      "video-size": { type: "string" },
     },
   });
   const configPath = resolve(values.config);
@@ -67,7 +70,7 @@ try {
   const entries = [];
   const statuses = [];
   const runDirectory = join(resolve(values.output), "runs", randomUUID());
-  const session = createAuditSession({ browserOnly: values["browser-only"], macDriver: values["mac-driver"], browserName: values.browser });
+  const session = createAuditSession({ browserOnly: values["browser-only"], macDriver: values["mac-driver"], browserName: values.browser, readerKind: values.reader ?? "native" });
   try {
     for (const entry of selected) {
       const source = join(runDirectory, `${entry.id}.json`);

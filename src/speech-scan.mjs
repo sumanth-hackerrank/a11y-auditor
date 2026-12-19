@@ -32,6 +32,8 @@ function installRecorder() {
       for (const region of document.querySelectorAll(liveSelector)) before.add(region);
     },
     changes: () => [...nodes].filter((node) => node.isConnected),
+    // Forgets earlier changes, so the next look sees only what one action changed.
+    reset: () => nodes.clear(),
     clickable: (element) => listening.has(element),
     typed: (element) => typing.has(element),
     existed: (region) => before.has(region),

@@ -8,7 +8,7 @@ import axe from "axe-core";
 import { chromium } from "playwright";
 import { keyboardPass } from "../src/keyboard.mjs";
 
-const reports = ["results/sequence-control.html", "results/browser-verification.html", "results/discovery-fixture.html"];
+const reports = ["results/sequence-control.html", "results/browser-verification.html", "results/discovery-fixture.html", "results/video-browser-all.html"];
 const browser = await chromium.launch();
 const problems = [];
 try {
