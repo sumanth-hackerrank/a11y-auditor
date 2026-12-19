@@ -445,8 +445,10 @@ export async function runAudit(values, sharedSession) {
   const session = sharedSession ?? createAuditSession({ browserOnly, macDriver, browserName });
   let context;
   let map;
+  let reader;
   try {
-    const { browser, reader } = await session.open();
+    let browser;
+    ({ browser, reader } = await session.open());
     if (reader) {
       report.driver = reader.driver;
       report.captureKind = reader.captureKind;

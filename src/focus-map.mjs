@@ -146,10 +146,10 @@ export function viewAround(image, boxes, { margin = 60, minWidth = 640, minHeigh
 
 // Scrolls once through the page so lazy content loads, then returns to where it was and takes one
 // full-page image. Chromium draws fixed and sticky headers once, at their place for the top of the page.
-export async function takeOverview(page, { maxScrolls = 30 } = {}) {
+export async function takeOverview(page, { maxScrolls = 30, scroll = true } = {}) {
   const start = await page.evaluate(() => ({ x: scrollX, y: scrollY }));
   try {
-    for (let index = 0; index < maxScrolls; index++) {
+    for (let index = 0; scroll && index < maxScrolls; index++) {
       const done = await page.evaluate(() => {
         const before = scrollY;
         scrollBy(0, innerHeight * 0.9);
@@ -169,10 +169,12 @@ export async function takeOverview(page, { maxScrolls = 30 } = {}) {
 // segment with a fresh full-page shot, so each map shows the page the way it looked for those steps.
 export function focusMapRecorder(page, { enabled = true, log = () => {} } = {}) {
   const segments = [];
-  async function open(context) {
+  // Only the first shot scrolls to load lazy content. Later shots come mid-journey, often with a menu or
+  // dialog open, and scrolling then could close it and change the journey being audited.
+  async function open(context, scroll) {
     let image = null;
     try {
-      image = await takeOverview(page);
+      image = await takeOverview(page, { scroll });
     } catch (error) {
       log(`Full-page screenshot failed: ${error.message}`);
     }
@@ -181,11 +183,11 @@ export function focusMapRecorder(page, { enabled = true, log = () => {} } = {}) 
   return {
     segments,
     async start() {
-      if (enabled) await open(await stepContext(page));
+      if (enabled) await open(await stepContext(page), true);
     },
     async step(entry) {
       if (!enabled || !entry.context?.focused) return;
-      if (!segments.length || segments.at(-1).key !== segmentKey(entry.context)) await open(entry.context);
+      if (!segments.length || segments.at(-1).key !== segmentKey(entry.context)) await open(entry.context, false);
       segments.at(-1).steps.push(entry.number);
     },
     // Draws the maps, writes them next to the step screenshots, and records where each step's box sits on its map.

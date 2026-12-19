@@ -584,7 +584,8 @@ async function main() {
       row.recall = recall(scenario.human.output, speech);
       row.assertions = scenario.human.assertions.map(({ text, priority, passed }, item) => ({
         text, priority, scored: scored(scenario, text), human: passed, fromHumanOutput: judgeAssertion(text, scenario.human.output),
-        fromCapture: row.captured.length ? judgeAssertion(text, speech) : false, fromAi: null,
+        // A runner error says nothing about what the reader conveys, so those rows are left unjudged.
+        fromCapture: row.error ? null : judgeAssertion(text, speech), fromAi: null,
       }));
       rows.push(row);
       console.log(`${index + 1}/${queue.length} ${scenario.directory} | ${scenario.title} | ${scenario.key} | recall ${row.recall === null ? "n/a" : row.recall.toFixed(2)} | heard: ${row.error ? `error ${row.error}` : flat(row.captured.join(" / "))} | person heard: ${flat(withoutHints(scenario.human.output))}`);

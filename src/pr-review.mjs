@@ -35,19 +35,23 @@ export function diffChunks(diff, { maxLines = 220, include = /^(src|test|\.githu
     if (current?.lines.length) chunks.push(current);
     current = null;
   };
+  let inHunk = false;
   for (const text of diff.split("\n")) {
     if (text.startsWith("diff --git")) {
       flush();
       file = null;
-    } else if (text.startsWith("+++ ")) {
+      inHunk = false;
+    } else if (!inHunk && text.startsWith("+++ ")) {
       const name = text.slice(4).replace(/^b\//, "");
       file = name !== "/dev/null" && include.test(name) ? name : null;
       if (file) commentable.set(file, new Set());
-    } else if (text.startsWith("@@") && file) {
+    } else if (!inHunk && (text.startsWith("--- ") || !text.startsWith("@@"))) {
+      continue;
+    } else if (text.startsWith("@@")) {
+      inHunk = true;
       line = Number(/\+(\d+)/.exec(text)[1]);
       if (current && current.lines.length > maxLines * 0.8) flush();
-    } else if (file && !text.startsWith("---")) {
-      if (text.startsWith("-")) continue;
+    } else if (file && text !== "" && !text.startsWith("\\") && !text.startsWith("-")) {
       if (!current || current.file !== file || current.lines.length >= maxLines) {
         flush();
         current = { file, lines: [] };
@@ -144,11 +148,18 @@ async function postReview(merged, commentable, markdown) {
     path: entry.file, line: entry.line, side: "RIGHT",
     body: `**${entry.severity}** (${entry.models.join(", ")}): ${entry.problem}\n\nSuggested fix: ${entry.fix}${entry.notes.length > 1 ? `\n\n${entry.notes.map((note) => `- ${note}`).join("\n")}` : ""}${footer}`,
   }));
-  const response = await fetch(`https://api.github.com/repos/${repo}/pulls/${number}/reviews`, {
+  const post = (payload) => fetch(`https://api.github.com/repos/${repo}/pulls/${number}/reviews`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "content-type": "application/json" },
-    body: JSON.stringify({ commit_id: sha, event: "COMMENT", body: `${markdown}${footer}`, comments }),
+    body: JSON.stringify({ commit_id: sha, event: "COMMENT", ...payload }),
   });
+  let response = await post({ body: `${markdown}${footer}`, comments });
+  // GitHub rejects the whole review if one line comment does not fit the diff; the findings still go in the body.
+  if (response.status === 422 && comments.length) {
+    console.log(`Line comments were rejected (${(await response.text()).slice(0, 200)}); posting the findings in the review body only.`);
+    comments.length = 0;
+    response = await post({ body: `${markdown}${footer}` });
+  }
   if (!response.ok) throw new Error(`Posting the review failed: HTTP ${response.status} ${(await response.text()).slice(0, 300)}`);
   console.log(`Posted a review with ${comments.length} line comments.`);
 }

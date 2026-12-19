@@ -104,7 +104,7 @@ export async function reviewAnnouncement({ model, screenReader, speech, context 
 
 // Runs both recipes on the control and status checks of an audit report that captured speech.
 // Adds an aiReview to each, and leaves every result as it was.
-export async function reviewReport(report, { model, label, limit = 40, concurrency = 2 } = {}) {
+export async function reviewReport(report, { model, label, limit = 40, concurrency = 2, minIntervalMs = 0 } = {}) {
   const name = label ?? String(model?.modelId ?? model?.label ?? model);
   const work = [];
   for (const check of report.checks ?? []) {
@@ -113,7 +113,12 @@ export async function reviewReport(report, { model, label, limit = 40, concurren
       : check.id === "4.1.3.a" && check.expected ? [`The message '${check.expected}' is conveyed`] : [];
     if (assertions.length) work.push({ check, assertions });
   }
-  await mapLimit(work, concurrency, async ({ check, assertions }) => {
+  let next = 0;
+  // Free tiers with a rate limit get one call at a time, spaced out.
+  await mapLimit(work, minIntervalMs ? 1 : concurrency, async ({ check, assertions }) => {
+    const wait = next - Date.now();
+    next = Math.max(Date.now(), next) + minIntervalMs * 2;
+    if (wait > 0) await new Promise((done) => setTimeout(done, wait));
     try {
       const verdicts = await judgeSpeech({ model, screenReader: report.screenReader, speech: check.announcements, assertions });
       const review = check.id === "4.1.2.a"

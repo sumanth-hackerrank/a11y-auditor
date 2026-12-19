@@ -73,7 +73,7 @@ try {
     const again = await runAudit({ "browser-only": true, report: "results/sequence-healthy-again.json", vision: true }, session);
     const after = (await readFile(log, "utf8")).split("\n").filter(Boolean).length;
     console.log(`Vision: first run ${healthy.report.vision.durationMs} ms in ${healthy.report.vision.requests} calls; repeat ${again.report.vision.durationMs} ms with ${after - before} new calls.`);
-    assert.ok(after - before <= again.report.vision.requests, "repeat runs use the cache where the screenshots match");
+    assert.ok(after - before < again.report.vision.requests, `repeat runs use the cache: ${after - before} new calls for ${again.report.vision.requests} requests`);
   } catch (error) {
     errors.push(error);
   }

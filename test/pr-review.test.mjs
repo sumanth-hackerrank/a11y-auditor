@@ -38,3 +38,18 @@ test("findings two models raise near the same line come first", () => {
   assert.match(text, /two or more models \(1\)/);
   assert.match(text, /one model, to judge \(1\)/);
 });
+
+test("added lines that look like headers, a missing final newline, and the trailing empty line keep numbering right", () => {
+  const tricky = `diff --git a/src/c.mjs b/src/c.mjs
+--- a/src/c.mjs
++++ b/src/c.mjs
+@@ -1,2 +1,3 @@
+ one
++++ counter;
++--- also code
+\\ No newline at end of file
+`;
+  const { chunks, commentable } = diffChunks(tricky);
+  assert.deepEqual(chunks[0].lines.map((line) => line.trim()), ["1   one", "2 + ++ counter;", "3 + --- also code"]);
+  assert.deepEqual([...commentable.get("src/c.mjs")], [1, 2, 3]);
+});

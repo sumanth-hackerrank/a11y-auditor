@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { MockLanguageModelV3 } from "ai/test";
-import { cliTools, extractJson, generateJson, mapLimit, resolveAi } from "../src/ai-models.mjs";
+import { badAnswer, cliTools, extractJson, generateJson, mapLimit, resolveAi, windowsCommand } from "../src/ai-models.mjs";
 import { judgeSpeechBatch } from "../src/ai-recipes.mjs";
 import { judgeWithAi } from "../src/aria-at.mjs";
 import { z } from "zod";
@@ -25,8 +25,9 @@ test("each provider needs its own key, and the AI checks stay off until a provid
   assert.match((await resolveAi({ A11Y_AI_PROVIDER: "cli:claude" }, { exists: async () => false })).reason, /not installed/);
   const cli = await resolveAi({ A11Y_AI_PROVIDER: "cli:codex", A11Y_AI_MODEL: "o4-mini" }, { exists });
   assert.equal(cli.model.command, "codex");
-  assert.deepEqual(cliTools.codex.build({ model: "o4-mini", prompt: "p", images: [] }).args, ["exec", "--skip-git-repo-check", "-m", "o4-mini", "-"]);
-  assert.deepEqual(cliTools.codex.build({ model: "", prompt: "p", images: ["/a/1.png", "/a/2.png"] }).args, ["exec", "--skip-git-repo-check", "-i", "/a/1.png", "-i", "/a/2.png", "-"], "Codex takes screenshots with -i");
+  assert.deepEqual(cliTools.codex.build({ model: "o4-mini", prompt: "p", images: [] }).args, ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "-m", "o4-mini", "--", "-"]);
+  assert.deepEqual(cliTools.codex.build({ model: "", prompt: "p", images: ["/a/1.png", "/a/2.png"] }).args, ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "-i", "/a/1.png,/a/2.png", "--", "-"], "Codex takes screenshots with -i, read-only");
+  assert.ok(cliTools.claude.build({ prompt: "p", images: [] }).args.join(" ").includes("Bash,Edit,Write"), "Claude Code may not run commands or edit files");
   assert.ok(cliTools.claude.build({ prompt: "p", images: ["/a/1.png"], folder: "/a" }).args.includes("Read"), "Claude Code reads screenshots with its Read tool");
   assert.match(cliTools.gemini.build({ prompt: "p", images: ["/a/1.png"] }).input, /@\/a\/1\.png/);
   assert.equal(cli.concurrency, 2);
@@ -37,6 +38,11 @@ test("each provider needs its own key, and the AI checks stay off until a provid
 test("a JSON answer is found inside prose or a code block", () => {
   assert.deepEqual(extractJson('Sure!\n```json\n{"a": "x}", "b": {"c": 1}}\n```\nDone.'), { a: "x}", b: { c: 1 } });
   assert.throws(() => extractJson("no json here"), /no JSON/);
+  assert.deepEqual(extractJson('I used {braces} in prose. {"ok": true}'), { ok: true }, "a stray brace before the answer is skipped");
+  assert.ok(badAnswer(new SyntaxError("x")) && !badAnswer(Object.assign(new Error("Unauthorized"), { statusCode: 401 })), "only bad JSON is retried");
+  assert.deepEqual(windowsCommand("codex", ["exec", "-"], "win32"), { command: "codex.cmd", args: ["exec", "-"], shell: true });
+  assert.deepEqual(windowsCommand("codex", ["exec"], "linux").shell, false);
+  assert.throws(() => windowsCommand("ollama", ["run", "a & del x"], "win32"), /shell characters/);
 });
 
 test("a command line tool reads the prompt on standard input, and its answer is validated", async () => {

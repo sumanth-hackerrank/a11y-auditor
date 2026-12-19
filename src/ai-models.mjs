@@ -9,7 +9,8 @@
 //   A11Y_AI_CACHE        answer cache folder (default .cache/a11y-ai), or off.
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { generateText, Output } from "ai";
@@ -30,8 +31,10 @@ export const apiProviders = {
 export const cliTools = {
   claude: {
     label: "Claude Code CLI", command: "claude",
+    // The prompt holds page text and diffs that anyone could have written, so Claude Code may only read.
     build: ({ prompt, images, folder }) => ({
-      args: ["-p", "--output-format", "text", ...(images.length ? ["--allowedTools", "Read", "--add-dir", folder] : [])],
+      args: ["-p", "--output-format", "text", "--disallowedTools", "Bash,Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch,Task",
+        ...(images.length ? ["--allowedTools", "Read", "--add-dir", folder] : [])],
       input: images.length ? `${prompt}\n\nLook at these screenshots with the Read tool before you answer:\n${images.join("\n")}\n` : prompt,
     }),
   },
@@ -45,7 +48,7 @@ export const cliTools = {
   codex: {
     label: "Codex CLI", command: "codex",
     build: ({ model, prompt, images }) => ({
-      args: ["exec", "--skip-git-repo-check", ...(model ? ["-m", model] : []), ...images.flatMap((file) => ["-i", file]), "-"],
+      args: ["exec", "--skip-git-repo-check", "--sandbox", "read-only", ...(model ? ["-m", model] : []), ...(images.length ? ["-i", images.join(",")] : []), "--", "-"],
       input: prompt,
     }),
   },
@@ -57,12 +60,29 @@ export const cliTools = {
   },
 };
 
+// On Windows, npm installs claude, codex, and gemini as .cmd scripts, which only run through the shell.
+// The shell is used for those alone, and only with arguments that hold no shell characters.
+export function windowsCommand(command, args, platform = process.platform) {
+  if (platform !== "win32" || /\.[a-z]+$/i.test(command)) return { command, args, shell: false };
+  if (args.some((arg) => /["&|<>^%!\r\n]/.test(arg))) throw new Error(`Refusing to pass shell characters to ${command}.cmd.`);
+  return { command: `${command}.cmd`, args: args.map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg)), shell: true };
+}
+
 async function commandExists(command) {
-  try {
-    await exec(command, ["--version"], { timeout: 15_000 });
+  const attempt = async (spec) => {
+    await exec(spec.command, spec.args, { timeout: 15_000, shell: spec.shell });
     return true;
+  };
+  try {
+    return await attempt({ command, args: ["--version"], shell: false });
   } catch (error) {
-    return error.code !== "ENOENT";
+    if (error.code !== "ENOENT") return true;
+    if (process.platform !== "win32") return false;
+    try {
+      return await attempt(windowsCommand(command, ["--version"]));
+    } catch (shimError) {
+      return shimError.code !== "ENOENT" && shimError.code !== 1 ? true : false;
+    }
   }
 }
 
@@ -92,9 +112,11 @@ export async function resolveAi(env = process.env, { exists = commandExists, rea
   if (!provider && autoByDefault) provider = "auto";
   if (!provider) return { reason: "No AI provider is set. Set A11Y_AI_PROVIDER, for example to auto, ollama or cli:claude." };
   if (provider === "auto") {
+    // A11Y_AI_CLI names the Claude Code command here; the other tools use their usual names.
     for (const name of ["claude", "codex", "gemini"]) {
       if (await exists(env.A11Y_AI_CLI && name === "claude" ? env.A11Y_AI_CLI : cliTools[name].command)) {
-        return resolveAi({ ...env, A11Y_AI_PROVIDER: `cli:${name}` }, { exists });
+        const { A11Y_AI_CLI, ...rest } = env;
+        return resolveAi({ ...(name === "claude" ? env : rest), A11Y_AI_PROVIDER: `cli:${name}` }, { exists });
       }
     }
     if (await reachable(env)) return resolveAi({ ...env, A11Y_AI_PROVIDER: "ollama" }, { exists });
@@ -124,26 +146,39 @@ export async function resolveAi(env = process.env, { exists = commandExists, rea
 }
 
 // Pulls the first JSON object out of text that may be wrapped in a code block or prose.
+// Pulls the first complete JSON object out of text that may be wrapped in a code block or prose.
+// Prose can hold a stray brace, so each opening brace is tried in turn.
 export function extractJson(text) {
-  const start = text.indexOf("{");
-  if (start < 0) throw new Error("The AI answer held no JSON object.");
-  let depth = 0;
-  let quoted = false;
-  for (let index = start; index < text.length; index++) {
-    const char = text[index];
-    if (quoted) {
-      if (char === "\\") index++;
-      else if (char === '"') quoted = false;
-    } else if (char === '"') quoted = true;
-    else if (char === "{") depth++;
-    else if (char === "}" && --depth === 0) return JSON.parse(text.slice(start, index + 1));
+  let error = new Error("The AI answer held no JSON object.");
+  for (let start = text.indexOf("{"); start >= 0; start = text.indexOf("{", start + 1)) {
+    let depth = 0;
+    let quoted = false;
+    let end = -1;
+    for (let index = start; index < text.length && end < 0; index++) {
+      const char = text[index];
+      if (quoted) {
+        if (char === "\\") index++;
+        else if (char === '"') quoted = false;
+      } else if (char === '"') quoted = true;
+      else if (char === "{") depth++;
+      else if (char === "}" && --depth === 0) end = index;
+    }
+    if (end < 0) {
+      error = new Error("The AI answer held an unfinished JSON object.");
+      continue;
+    }
+    try {
+      return JSON.parse(text.slice(start, end + 1));
+    } catch (parseError) {
+      error = parseError;
+    }
   }
-  throw new Error("The AI answer held an unfinished JSON object.");
+  throw error;
 }
 
-function runCli({ command, args, cwd }, input, timeoutMs) {
+function spawnOnce({ command, args, cwd, shell }, input, timeoutMs) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], cwd });
+    const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], cwd, shell, windowsHide: true });
     let stdout = "";
     let stderr = "";
     const timer = setTimeout(() => {
@@ -152,9 +187,11 @@ function runCli({ command, args, cwd }, input, timeoutMs) {
     }, timeoutMs);
     child.stdout.on("data", (chunk) => { stdout += chunk; });
     child.stderr.on("data", (chunk) => { stderr += chunk; });
+    // A tool that exits before reading its input (signed out, a bad option) must not crash the run.
+    child.stdin.on("error", () => {});
     child.on("error", (error) => {
       clearTimeout(timer);
-      reject(error.code === "ENOENT" ? new Error(`${command} is not installed or not on the PATH.`) : error);
+      reject(error.code === "ENOENT" ? Object.assign(new Error(`${command} is not installed or not on the PATH.`), { code: "ENOENT" }) : error);
     });
     child.on("close", (code) => {
       clearTimeout(timer);
@@ -163,6 +200,15 @@ function runCli({ command, args, cwd }, input, timeoutMs) {
     });
     child.stdin.end(input);
   });
+}
+
+async function runCli({ command, args, cwd }, input, timeoutMs) {
+  try {
+    return await spawnOnce({ command, args, cwd, shell: false }, input, timeoutMs);
+  } catch (error) {
+    if (error.code !== "ENOENT" || process.platform !== "win32") throw error;
+    return spawnOnce({ ...windowsCommand(command, args), cwd }, input, timeoutMs);
+  }
 }
 
 // Runs fn over items with at most limit calls at once, keeping the input order.
@@ -203,13 +249,24 @@ async function cached(key, compute, folder = cacheFolder()) {
   }
 }
 
+// Only an answer that is not valid JSON or does not fit the schema is worth asking again.
+export function badAnswer(error) {
+  return error instanceof SyntaxError || error instanceof z.ZodError || /NoObjectGenerated|TypeValidation|JSONParse/.test(error?.name ?? "")
+    || /JSON object|could not parse|did not match schema/i.test(error?.message ?? "");
+}
+
 async function askOnce({ model, system, prompt, schema, maxOutputTokens, timeoutMs, images }, shape) {
   if (model?.kind === "cli") {
     const tool = cliTools[model.tool];
-    const folder = images.length ? dirname(images[0]) : undefined;
-    const { args, input } = tool.build({ model: model.modelId, prompt: `${system}\n\n${shape}\n\nInput:\n${prompt}\n`, images, folder });
-    const text = await runCli({ command: model.command, args, cwd: folder }, input, Math.max(timeoutMs, 120_000));
-    return schema.parse(extractJson(text));
+    // The tool runs in a folder that holds only the screenshots, or an empty one, never the project.
+    const folder = images.length ? dirname(images[0]) : await mkdtemp(join(tmpdir(), "a11y-ai-"));
+    try {
+      const { args, input } = tool.build({ model: model.modelId, prompt: `${system}\n\n${shape}\n\nInput:\n${prompt}\n`, images, folder });
+      const text = await runCli({ command: model.command, args, cwd: folder }, input, Math.max(timeoutMs, 120_000));
+      return schema.parse(extractJson(text));
+    } finally {
+      if (!images.length) await rm(folder, { recursive: true, force: true });
+    }
   }
   const content = [{ type: "text", text: prompt }];
   for (const file of images) content.push({ type: "image", image: await readFile(file), mediaType: "image/png" });
@@ -236,7 +293,7 @@ export async function generateJson({ model, system, prompt, schema, maxOutputTok
     try {
       return { output: await askOnce(request, shape) };
     } catch (error) {
-      if (/did not answer|not installed|exited with code|aborted|timeout/i.test(error.message)) throw error;
+      if (!badAnswer(error)) throw error;
       const retry = `${request.prompt}\n\nYour previous answer could not be used (${error.message.slice(0, 200)}). Answer again with only the JSON object.`;
       return { output: await askOnce({ ...request, prompt: retry }, shape) };
     }

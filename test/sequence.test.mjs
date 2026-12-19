@@ -29,6 +29,15 @@ test("a Tab that moves back up the page is flagged, and the same move by Shift+T
   assert.deepEqual(wrongBack.map(({ kind, step }) => [kind, step]), [["direction", 2]]);
 });
 
+test("another key between Tab presses ends the run, so a Back to top link is not a jump", () => {
+  assert.deepEqual(sequenceFindings([
+    { number: 1, key: "Tab", context: at(0, 0) },
+    { number: 2, key: "Tab", context: at(0, 900, { name: "Back to top" }) },
+    { number: 3, key: "Enter", context: at(0, 900, { name: "Back to top" }) },
+    { number: 4, key: "Tab", context: at(0, 40) },
+  ]).map(({ kind }) => kind), []);
+});
+
 test("moving to the top of the next column is not a jump, and a new page starts a new run", () => {
   assert.deepEqual(sequenceFindings([
     { number: 1, key: "Tab", context: at(0, 300) },

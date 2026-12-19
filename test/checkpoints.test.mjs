@@ -19,6 +19,8 @@ test("control check accepts alternate wording and rejects a nearly matching wron
   };
   assert.equal(matchesControlSpeech(["Check box, Shortlisted only", "checked"], expected), false);
   assert.equal(matchesControlSpeech(["Check box, Shortlisted only, checked"], expected), true);
+  // A whole batch kept beside its parts must not join two announcements into one match.
+  assert.equal(matchesControlSpeech(["Check box, Shortlisted only", "checked", "Check box, Shortlisted only. checked"], expected), false);
   assert.equal(containsPhrase(["result", "saved"], "result saved"), false);
   assert.equal(matchesControlSpeech(["Shortlisted only, checkbox, not checked"], expected), false);
   assert.equal(matchesControlSpeech(["Miscellaneous option, checkbox, checked"], expected), false);

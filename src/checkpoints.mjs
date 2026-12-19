@@ -78,8 +78,18 @@ export function containsPhrase(utterances, phrase) {
   return Boolean(expected) && utterances.some((utterance) => words(utterance).includes(` ${expected} `));
 }
 
+// A reader can report one batch of announcements both whole and in parts. A control's name, role, and
+// state must come from one announcement, so a whole batch whose parts are all listed is left out here.
+export function withoutBatches(utterances) {
+  const listed = new Set(utterances.map((utterance) => utterance.trim()));
+  return utterances.filter((utterance) => {
+    const parts = utterance.split(/\.\s+/u).map((part) => part.trim()).filter(Boolean);
+    return parts.length < 2 || !parts.every((part) => listed.has(part));
+  });
+}
+
 export function matchesControlSpeech(utterances, { reject = [], semantics: _semantics, ...expected }) {
-  return utterances.some((utterance) => Object.values(expected).every((alternatives) =>
+  return withoutBatches(utterances).some((utterance) => Object.values(expected).every((alternatives) =>
     alternatives.some((phrase) => containsPhrase([utterance], phrase)),
   ) && reject.every((phrase) => !containsPhrase([utterance], phrase)));
 }

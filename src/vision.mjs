@@ -118,7 +118,7 @@ function describe(report, step) {
 // Adds advisory ai-vision checks to the report and a summary under report.vision.
 export async function runVision(report, reportPath, ai, { batch = 4, log = console.log } = {}) {
   const started = Date.now();
-  const folder = join(dirname(resolve(reportPath)), `${basename(reportPath, ".json")}-screenshots`, report.runId, "vision");
+  const folder = join(dirname(resolve(reportPath)), `${basename(reportPath, ".json")}-screenshots`, report.runId ?? "run", "vision");
   const views = await stepViews(report, reportPath, folder);
   const batches = [];
   for (let index = 0; index < views.length; index += batch) batches.push(views.slice(index, index + batch));

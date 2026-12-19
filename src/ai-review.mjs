@@ -13,7 +13,7 @@ try {
   console.log(`AI review with ${ai.label}.`);
   for (const file of positionals) {
     const report = await readJson(file);
-    const reviewed = await reviewReport(report, { model: ai.model, label: ai.label, limit: Number(values.limit), concurrency: ai.concurrency });
+    const reviewed = await reviewReport(report, { model: ai.model, label: ai.label, limit: Number(values.limit), concurrency: ai.concurrency, minIntervalMs: ai.minIntervalMs });
     await writeJson(file, report);
     const disagreements = (report.checks ?? []).filter((check) => check.aiReview?.assertions?.some(({ conveyed }) => conveyed === false));
     console.log(`${file}: reviewed ${reviewed} speech checks. The AI says ${disagreements.length} miss an expected part of the announcement.`);
