@@ -122,15 +122,16 @@ function collect() {
       const tokens = (value) => ` ${(clean(value).normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(" ")} `;
       // A name built from the content can only differ through hidden or relabeled parts, so a person decides.
       const replaced = isField || element.matches("[aria-label],[aria-labelledby]");
+      // Inline markup can split a word in the visible text ("<b>S</b>ave"), so innerText is read too.
+      const readings = [visible, label, element.innerText ?? visible, (element.innerText ?? visible).replace(brackets, " ")].filter((value) => squash(value));
       if (!has(visible) && !has(label)) {
         const announced = isField ? "" : shown(element, true);
         const certain = replaced && visible.length <= 80 && !(squash(announced).length > 1 && has(announced));
         emit("sr-label-in-name", element, `Visible label ${quote(visible)} is missing from the accessible name ${quote(name)}.`, certain ? {} : { result: "needs-review" });
-      } else if (replaced && ![visible, label, element.innerText ?? visible, (element.innerText ?? visible).replace(brackets, " ")].some((value) =>
-        squash(value) && tokens(name).includes(tokens(value)))) {
+      } else if (replaced && !readings.some((value) => tokens(name).includes(tokens(value)))) {
         // Inline markup can split a word, so this difference needs a person.
         emit("sr-label-in-name", element, `The words of the visible label ${quote(visible)} are not whole words in the accessible name ${quote(name)}.`, { result: "needs-review" });
-      } else if (replaced && !tokens(name).startsWith(tokens(label))) {
+      } else if (replaced && !readings.some((value) => tokens(name).startsWith(tokens(value)))) {
         // WCAG passes a name that contains the label, but voice control works best when the name starts with it.
         emit("sr-voice-control-name", element, `The accessible name ${quote(name)} does not start with the visible label ${quote(visible)}, so "click ${clean(visible)}" may not work with Voice Control on a Mac, iPhone, or iPad.`);
       }
