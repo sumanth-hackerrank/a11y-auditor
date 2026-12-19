@@ -8,7 +8,8 @@ import { activeFocus, ariaEvidence } from "./focus.mjs";
 import { captureStep } from "./capture.mjs";
 import { redactEvidence } from "./evidence.mjs";
 import { readJson, supportedUrl, writeJson } from "./files.mjs";
-import { keyboardMarkup, keyboardPass, startAtTop } from "./keyboard.mjs";
+import { keyboardMarkup, keyboardPass, reflowPass, skipLinkCheck, startAtTop } from "./keyboard.mjs";
+import { quickNavFindings, quickNavLists } from "./quick-nav.mjs";
 import { writeHtmlReport } from "./reporting.mjs";
 import { probeInteractions } from "./interact.mjs";
 import { acceptCookies, bannerNote, grantPermissions, mediaArguments, passCookieNotice } from "./consent.mjs";
@@ -216,6 +217,12 @@ export async function scanState(browser, state, { url, target, source, browserNa
       for (const finding of await keyboardMarkup(page)) await recordSpeech(page, run, source, finding);
       const pass = await keyboardPass(page, { limit: Math.max(tabLimit, 400) });
       for (const finding of pass.findings) await recordSpeech(page, run, source, finding);
+      if (pass.end !== "page-changed") {
+        for (const finding of await skipLinkCheck(page).catch(() => [])) await recordSpeech(page, run, source, finding);
+        for (const finding of await reflowPass(page, pass.stops).catch(() => [])) await recordSpeech(page, run, source, finding);
+        run.quickNav = await quickNavLists(page).catch(() => null);
+        for (const finding of quickNavFindings(run.quickNav)) await recordSpeech(page, run, source, { ...finding, frame: page.mainFrame() });
+      }
       run.tabStops = pass.stops.map(({ text, kind }) => `${text || "unnamed"}, ${kind}`);
       run.tabEnd = pass.end;
       run.coverage += ` The keyboard check stopped at ${pass.stops.length} controls.`;

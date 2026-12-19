@@ -20,7 +20,8 @@
     "reading-order": "node src/reading-order.mjs",
     "aria-at": "node src/aria-at.mjs",
     "ai-review": "node src/ai-review.mjs",
-    "vision": "node src/vision.mjs"
+    "vision": "node src/vision.mjs",
+    "selftest": "node src/selftest.mjs"
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "2.0.96",

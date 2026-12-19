@@ -133,6 +133,31 @@ async function readSubmission(button) {
   };
 }
 
+// Reads a short message that a control showed, such as a toast, and whether anyone would hear it.
+async function readMessage(trigger) {
+  const visible = (element) => element.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+  const ownText = (element) => [...element.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && child.data.trim());
+  const live = "[aria-live]:not([aria-live=off]),[role=status],[role=alert],[role=log]";
+  const look = () => [...new Set([
+    ...[...document.querySelectorAll("body *")].filter((element) => visible(element) && !window.__visibleBefore.has(element) && ownText(element)),
+    ...(window.__speechRecorder?.changes() ?? []).filter(visible),
+  ])].filter((element) => !trigger.contains(element) && !element.contains(trigger) && element.innerText?.trim().length > 2 && element.innerText.length < 200
+    && !element.querySelector("a,button,input,select,textarea"));
+  const end = performance.now() + 1200;
+  let messages = look();
+  while (!messages.length && performance.now() < end) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    messages = look();
+  }
+  const message = messages.filter((element) => !messages.some((other) => other !== element && other.contains(element)))[0];
+  if (!message) return null;
+  const active = document.activeElement;
+  return {
+    message, text: message.innerText.replace(/\s+/g, " ").trim().slice(0, 120),
+    announced: Boolean(message.closest(live) || message.querySelector(live)), focusMoved: message.contains(active),
+  };
+}
+
 const focusable = "a[href],button:not(:disabled),input:not([type=hidden],:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex]:not([tabindex^='-'])";
 
 // Dialog rules: focus stays inside, Escape closes, and focus goes back to the trigger.
@@ -420,6 +445,14 @@ export async function probeInteractions(browser, { url, ready, submitForms, reco
         }
         if (!state.modal && !await trigger.evaluate((element) => element.hasAttribute("aria-expanded"))) {
           await report("sr-opened-silently", trigger, `${opener} opens a panel, but has no aria-expanded.`);
+        }
+      }
+      // A message such as a toast must reach a screen reader too: a live region, or focus moved to it.
+      if (!state && !revealed && page.url() === before) {
+        const shown = await page.evaluateHandle(readMessage, trigger);
+        const note = await shown.evaluate((found) => found && { text: found.text, announced: found.announced, focusMoved: found.focusMoved });
+        if (note && !note.announced && !note.focusMoved) {
+          await report("sr-message-silent", (await shown.getProperty("message")).asElement(), `${names.get(index)} shows "${note.text}", but it is not in a live region, so a screen reader does not announce it.`);
         }
       }
       // A control that removes itself must hand focus on.

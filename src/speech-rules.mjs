@@ -140,6 +140,11 @@ export const speechRules = {
     fix: ["Keep an empty role=\"alert\" container in the page and write the message into it.", "Or move focus to the first invalid field, or to an error summary."],
     verify: ["Submit the empty form. The message is announced without searching for it."],
   },
+  "sr-message-silent": {
+    checkpoint: "4.1.3.a", result: "needs-review", severity: "Serious", help: "A message appears on screen but is not announced.",
+    fix: ["Put the message in a container with role=\"status\" (or role=\"alert\" for errors) that is in the page before the message is written.", "Or move focus to the message if the person must act on it."],
+    verify: ["Activate the control with a screen reader on. The message is announced without moving to it."],
+  },
   "sr-error-not-identified": {
     checkpoint: "3.3.1.b", result: "needs-review", severity: "Serious", help: "The error does not say which field is wrong.",
     fix: ["Name each field in error and say what is wrong, for example \"Email is required\".", "Set aria-invalid=\"true\" on the field and link the message with aria-describedby."],
@@ -219,6 +224,21 @@ export const speechRules = {
     checkpoint: "2.4.7.a", result: "fail", severity: "Serious", help: "Keyboard focus is not visible.",
     fix: ["Restore the outline, or add a :focus-visible style with a contrast of at least 3:1 against its surroundings."],
     verify: ["Press Tab to the control. A clear change shows where focus is."],
+  },
+  "nav-ambiguous-links": {
+    checkpoint: "2.4.4.a", result: "needs-review", severity: "Serious", help: "Links cannot be told apart in the screen reader's links list.",
+    fix: ["Write link text that names the destination, such as \"Read more about the office opening\".", "Or add the context with aria-label or aria-describedby that includes the visible text."],
+    verify: ["Open VoiceOver's rotor (Control+Option+U) or NVDA's elements list (Insert+F7) on links. Each link says where it goes."],
+  },
+  "kb-skip-link": {
+    checkpoint: "2.4.1.a", result: "fail", severity: "Moderate", help: "The skip link does not move focus to the main content.",
+    fix: ["Point the link at an element that exists, such as <main id=\"main\" tabindex=\"-1\">.", "Make sure no script cancels the link's default action."],
+    verify: ["Press Tab once, then Enter on the skip link, then Tab. Focus lands in the main content."],
+  },
+  "kb-reflow-order": {
+    checkpoint: "2.4.3.a", result: "needs-review", severity: "Serious", help: "At a narrow width or 200% zoom, focus order no longer follows the screen.",
+    fix: ["Avoid CSS that reorders content visually (order, row-reverse, column-reverse, grid placement) in narrow layouts; change the DOM order instead."],
+    verify: ["Zoom to 200%, or make the window 320 pixels wide, and press Tab through the area. Focus follows what is on screen."],
   },
   "kb-focus-hidden": {
     checkpoint: "2.4.7.a", result: "needs-review", severity: "Serious", help: "Focus lands on something invisible.",

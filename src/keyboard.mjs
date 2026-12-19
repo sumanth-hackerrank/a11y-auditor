@@ -271,3 +271,84 @@ export async function keyboardMarkup(page) {
   });
   return found.map((finding) => ({ ...finding, frame: page.mainFrame(), foundBy: "Keyboard check" }));
 }
+
+// A skip link must move focus: after activating it, the next Tab lands in or after its target.
+export async function skipLinkCheck(page) {
+  await page.evaluate(axe.source);
+  await startAtTop(page);
+  const links = await page.evaluate(() => [...document.querySelectorAll("a[href^='#']")]
+    .filter((link) => link.getAttribute("href").length > 1 && /\b(?:skip|jump|go)\b.*\b(?:content|main|navigation|nav)\b|\bmain content\b/i.test(link.innerText || link.getAttribute("aria-label") || ""))
+    .slice(0, 3).map((link) => ({ href: link.getAttribute("href"), text: (link.innerText || link.getAttribute("aria-label")).trim().slice(0, 60) })));
+  const findings = [];
+  for (const { href, text } of links) {
+    const facts = await page.evaluate((value) => {
+      window.axe.setup?.(document);
+      const link = [...document.querySelectorAll("a[href^='#']")].find((item) => item.getAttribute("href") === value);
+      const target = document.getElementById(decodeURIComponent(value.slice(1))) ?? document.getElementsByName(decodeURIComponent(value.slice(1)))[0];
+      const result = { exists: Boolean(target), targets: link ? [window.axe.utils.getSelector(link)] : [], html: link?.cloneNode(false).outerHTML.slice(0, 600) ?? "" };
+      window.axe.teardown?.();
+      return result;
+    }, href);
+    let moved = false;
+    if (facts.exists) {
+      await startAtTop(page);
+      await page.locator(`a[href="${href.replaceAll('"', '\\"')}"]`).first().focus();
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(150);
+      await page.keyboard.press("Tab");
+      moved = await page.evaluate((value) => {
+        const target = document.getElementById(decodeURIComponent(value.slice(1))) ?? document.getElementsByName(decodeURIComponent(value.slice(1)))[0];
+        const active = document.activeElement;
+        if (!target || !active || active === document.body) return false;
+        return target === active || target.contains(active) || Boolean(target.compareDocumentPosition(active) & Node.DOCUMENT_POSITION_FOLLOWING);
+      }, href);
+    }
+    if (!moved) {
+      findings.push({
+        rule: "kb-skip-link", frame: page.mainFrame(), foundBy: "Keyboard check", count: 1, targets: facts.targets, html: facts.html,
+        summary: facts.exists ? `"${text}" does not move focus: the next Tab after it does not land in ${href}.` : `"${text}" points to ${href}, which is not on the page.`,
+      });
+    }
+  }
+  await startAtTop(page);
+  return findings;
+}
+
+// At 200% zoom (640 CSS pixels wide) and at 320 pixels (WCAG reflow), the layout can change so that
+// Tab no longer follows what is on screen. Reports orders that run against the layout only at the
+// narrow width, so a problem already found at full width is not reported twice.
+export async function reflowPass(page, wideStops, { widths = [640, 320], limit = 60 } = {}) {
+  const original = page.viewportSize();
+  const key = (jump) => `${jump.previous.text}\u0000${jump.item.text}`;
+  const wide = new Set(findJumps(wideStops.filter((stop) => stop.text && stop.box)).map(key));
+  const findings = [];
+  try {
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: original?.height ?? 800 });
+      await page.waitForTimeout(150);
+      await page.evaluate(install);
+      await startAtTop(page);
+      const stops = [];
+      for (let press = 0; press < limit; press++) {
+        await page.keyboard.press("Tab");
+        const stop = await page.evaluate((selector) => window.__keyboard.stop(selector), controls);
+        if (!stop || stop.seen) break;
+        stops.push(stop);
+      }
+      const jumps = findJumps(stops.filter((stop) => !stop.hidden && !stop.frame && stop.text)).filter((jump) => !wide.has(key(jump)));
+      if (jumps.length) {
+        const order = [jumps[0].previous, ...jumps.map(({ item }) => item)].slice(0, 6);
+        findings.push({
+          rule: "kb-reflow-order", foundBy: "Keyboard check", frame: page.mainFrame(), count: jumps.length,
+          ...await describe(page, order.map((item) => item.index)),
+          summary: `At ${width} pixels wide${width === 640 ? " (200% zoom)" : ""}, focus moves ${order.map(({ text }) => `"${text}"`).join(", then ")}, against the order on screen.`,
+        });
+        break;
+      }
+    }
+  } finally {
+    if (original) await page.setViewportSize(original);
+    await startAtTop(page);
+  }
+  return findings;
+}

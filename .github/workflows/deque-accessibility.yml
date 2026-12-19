@@ -30,6 +30,32 @@ jobs:
           path: results/
           if-no-files-found: ignore
 
+  # The auditor's own test: planted bugs on the practice site must all be found, and clean pages must
+  # stay clean, on every operating system the audits run on.
+  selftest:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - run: npx playwright install ${{ matrix.os == 'ubuntu-latest' && '--with-deps' || '' }} chromium
+      - run: npm run selftest -- --output results/selftest
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest-${{ matrix.os }}
+          path: results/selftest
+          if-no-files-found: ignore
+
   native:
     strategy:
       fail-fast: false
