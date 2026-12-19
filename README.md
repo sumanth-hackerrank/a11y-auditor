@@ -63,6 +63,10 @@ Every audit writes three files next to each other in `results/`:
 - **Excel workbook** (`*-violations.xlsx`): one row per finding in Deque's column layout, with links to screenshots. The HTML report also has a **Download Excel and screenshots** button with everything in one ZIP.
 - **JSON evidence**: everything above, for scripts and CI.
 
+Each run opens with a summary: how many tested checkpoints passed, and the findings by result and severity. Most findings also carry a **suggested fix**: the element's own code as it is now, and the same code changed, with a Copy button. Where the fix can be tried, the auditor applies it to the page, runs the rule again, and marks it "Checked: the rule passes with this change" or "Checked: the rule still fails".
+
+To share a report outside your team, add `--redact-screenshots` to `audit`, `suite`, or `report`. Screenshots inside the HTML report and its download are then pixelated so that page text can't be read, and any report built later from that evidence, such as the merged CI report, stays pixelated. The PNG files saved next to the report are not changed, so share the HTML file on its own.
+
 A sample report from the bundled practice page is in [docs/sample-report](docs/sample-report/README.md). Run `npm run verify:browser` to make a fresh set, including a failing one (`results/browser-focus.html`).
 
 ## How it works
@@ -183,7 +187,7 @@ The model gets a view cut from the map around each step and its neighbours, size
 
 So that nobody has to test these features by hand, CI fails when any of these slips:
 
-- **The practice site.** `npm run selftest` scans `fixtures/practice`, where each page has a planted bug (a missing label, a focus trap, a silent toast, a broken skip link, links called "Read more", an order that flips at 320 pixels, and more). Every bug must be caught and the clean pages must stay clean, on Linux, macOS, and Windows.
+- **The practice site.** `npm run selftest` scans `fixtures/practice`, where each page has a planted bug (a missing label, a focus trap, a silent toast, a broken skip link, links called "Read more", an order that flips at 320 pixels, and more). Every bug must be caught, the clean pages must stay clean, and where a page names a fix the right suggested fix must come with the finding ("Right fix suggested for N of M"), on Linux, macOS, and Windows.
 - **ARIA-AT accuracy.** A full accuracy run must stay at or above `accuracy-thresholds.json`, the best measured scores for NVDA, VoiceOver in Chrome, and VoiceOver in Safari.
 - **The AI reviewers.** Five seeded diffs with known bugs (`test/review-calibration`) must be caught by the judges at the rate in `A11Y_REVIEW_MIN_CATCH`.
 - **Unit tests and fixture runs** on every push, with real VoiceOver and NVDA on the sample journey.

@@ -4,7 +4,7 @@ import { buildTag, startTag, suggestFix } from "../src/fixes.mjs";
 
 test("the opening tag is read and written back with its attributes", () => {
   const tag = startTag('<input id="q" type="text" required>');
-  assert.deepEqual(tag, { tag: "input", attributes: { id: "q", type: "text", required: "" }, text: "" });
+  assert.deepEqual(tag, { tag: "input", attributes: { id: "q", type: "text", required: "" }, text: "", inner: null });
   assert.equal(buildTag("input", { ...tag.attributes, "aria-label": 'Say "hi"' }), '<input id="q" type="text" required aria-label="Say &quot;hi&quot;">');
   assert.equal(buildTag("button", { type: "button" }, "Go"), '<button type="button">Go</button>');
 });
@@ -21,4 +21,15 @@ test("each planted bug gets the fix that matches it, filled in from the element"
   assert.match(suggestFix({ id: "nav-ambiguous-links", rule: {}, sourceCode: '<a href="/news/1">Read more</a>' }).after, /Read more<span class="visually-hidden">/);
   assert.match(suggestFix({ id: "kb-reflow-order", rule: {} }).after, /column-reverse/);
   assert.equal(suggestFix({ id: "color-contrast", rule: {}, sourceCode: "<p>x</p>" }), null, "rules without a template keep the written guidance");
+});
+
+test("a fix keeps the element's content and does not encode entities twice", () => {
+  const link = suggestFix({ id: "tabindex", rule: {}, sourceCode: '<a href="/s?a=1&amp;b=2" tabindex="2"><img src="x.png" alt="Search"></a>' });
+  assert.equal(link.after, '<a href="/s?a=1&amp;b=2"><img src="x.png" alt="Search"></a>');
+  const select = suggestFix({ id: "label-content-name-mismatch", rule: {}, sourceCode: '<select aria-label="Pick"><option>One</option><option>Two</option></select>', summary: 'visible label "Size"' });
+  assert.match(select.after, /<option>One<\/option><option>Two<\/option><\/select>$/);
+  const button = suggestFix({ id: "sequence-label-in-name", rule: {}, sourceCode: '<button aria-label="Close dialog">Done</button>', summary: 'The visible label "Done" is not part of the accessible name "Close dialog".' });
+  assert.equal(button.after, '<button aria-label="Done, close dialog">Done</button>');
+  // Source code cut short has no closing tag, so only its text is kept.
+  assert.match(suggestFix({ id: "tabindex", rule: {}, sourceCode: '<a href="/c" tabindex="1"><span>Third</span> link and more' }).after, /^<a href="\/c">Third link and more<\/a>$/);
 });

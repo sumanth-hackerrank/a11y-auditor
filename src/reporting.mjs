@@ -66,14 +66,16 @@ function selectors(value) {
 const axeAdvice = (check) => String(check.summary ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
 
 let fixCount = 0;
-function fixBlock(fix) {
-  if (!fix?.after) return "";
+function fixBlock(fix, about = "") {
+  // Restricted evidence hides the code, so there is nothing to show or copy.
+  if (!fix?.after || fix.after === "Restricted evidence") return "";
   const id = `fix-${++fixCount}`;
+  const forWhat = about ? ` for ${about}` : `, ${id}`;
   const checked = fix.verified === true ? `<span class="badge pass">Checked: the rule passes with this change</span>` : fix.verified === false ? `<span class="badge needs-review">Checked: the rule still fails, adjust it</span>` : "";
   // A div, not a section: a labeled section is a landmark, and every fix would be one called "Suggested fix".
   return `<div class="fix"><h5 id="${id}-title">Suggested fix ${checked}</h5><p>${escape(fix.explanation)}</p>
-    ${fix.before ? `<p class="where"><span>Now</span></p><pre tabindex="0" role="region" aria-label="Current code, ${id}">${escape(fix.before)}</pre>` : ""}
-    <p class="where"><span>Change to</span> <button type="button" class="copy" data-copy="${id}">Copy the fix</button></p><pre id="${id}" tabindex="0" role="region" aria-label="Suggested code, ${id}">${escape(fix.after)}</pre></div>`;
+    ${fix.before ? `<p class="where"><span>Now</span></p><pre tabindex="0" role="region" aria-label="Current code${escape(forWhat)}">${escape(fix.before)}</pre>` : ""}
+    <p class="where"><span>Change to</span> <button type="button" class="copy" data-copy="${id}" data-about="${escape(about)}">Copy the fix<span class="sr-only">${escape(forWhat)}</span></button></p><pre id="${id}" tabindex="0" role="region" aria-label="Suggested code${escape(forWhat)}">${escape(fix.after)}</pre></div>`;
 }
 
 async function renderInstance(check, step, source, shared) {
@@ -89,7 +91,7 @@ async function renderInstance(check, step, source, shared) {
       ${check.state ? `<p class="where"><span>Shown after pressing</span> ${(check.states ?? [check.state]).map((name) => `<code>${escape(name)}</code>`).join(" ")}</p>` : ""}
       ${check.pages ? `<p class="where"><span>Found on ${check.pages.length} pages</span> ${check.pages.map((name) => `<code>${escape(name)}</code>`).join(" ")}</p>` : ""}
       ${check.frame ? `<p class="where"><span>Embedded frame</span> <code>${escape(check.frame)}</code></p>` : ""}
-      ${fixBlock(check.suggestedFix)}
+      ${fixBlock(check.suggestedFix, [check.id, targets[0]].filter(Boolean).join(" on "))}
       ${check.computed?.role ? `<p class="where"><span>Exposed as</span> <code>${escape(check.computed.name || "no name")}, ${escape(check.computed.role)}</code> (computed by the browser, not captured speech)</p>` : ""}
       ${check.sourceCode || step?.screenshot ? `<details><summary>Source${step?.screenshot ? " and whole page" : ""}, step ${escape(check.step)}</summary>${check.sourceCode ? `<pre tabindex="0" role="region" aria-label="Source at step ${escape(check.step)}">${escape(check.sourceCode)}</pre>` : ""}${await viewport(step, source)}</details>` : ""}
     </div>
@@ -150,7 +152,6 @@ function renderCheck(check, titles) {
   ].filter(([, value]) => value !== undefined && value !== null);
   return `<div class="check"><p class="summary">${badge(result)} <strong>${escape(id)}</strong> ${escape(titles.get(id) ?? "")}</p>
     ${rows.length ? `<dl>${rows.map(([name, value]) => `<dt>${name}</dt><dd>${escape(plain(value))}</dd>`).join("")}</dl>` : ""}
-    ${fixBlock(check.suggestedFix)}
     <details><summary>Raw evidence<span class="sr-only"> for ${escape(id)}, step ${escape(check.step)}</span></summary><pre tabindex="0" role="region" aria-label="Raw evidence for ${escape(id)}, step ${escape(check.step)}">${json(details)}</pre></details></div>`;
 }
 
@@ -355,9 +356,12 @@ for (const button of document.querySelectorAll('.copy')) button.addEventListener
   const text = document.getElementById(button.dataset.copy).textContent;
   try {
     await navigator.clipboard.writeText(text);
-    copied.textContent = 'Copied the fix.';
+    // A live region speaks only when its text changes, so clear it before every message.
+    copied.textContent = '';
+    setTimeout(() => { copied.textContent = 'Copied the fix' + (button.dataset.about ? ' for ' + button.dataset.about : '') + '.'; }, 50);
   } catch {
-    copied.textContent = 'Copying is not allowed here. Select the code and copy it.';
+    copied.textContent = '';
+    setTimeout(() => { copied.textContent = 'Copying is not allowed here. Select the code and copy it.'; }, 50);
   }
 });
 document.querySelector('#export-print').addEventListener('click', () => {
@@ -383,6 +387,8 @@ function renderOverview({ pages, untested, notes, compared }, runs) {
 }
 
 export async function writeHtmlReport(output, entries, title = "Accessibility audit", { workbook, overview, history = [], redact = false } = {}) {
+  // A run audited with --redact-screenshots stays redacted in every report built from it later.
+  redact = Boolean(redact) || entries.some(({ run }) => run?.screenshotsRedacted);
   setRedaction(redact);
   try {
     return await writeReport(output, entries, title, { workbook, overview, history, redact });

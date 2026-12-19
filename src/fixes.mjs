@@ -10,8 +10,19 @@ export function startTag(html) {
   const match = /^\s*<([a-z][\w-]*)([^>]*)>/i.exec(html ?? "");
   if (!match) return null;
   const attributes = {};
-  for (const [, name, , double, single, bare] of match[2].matchAll(/([^\s=\/]+)(\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) attributes[name.toLowerCase()] = double ?? single ?? bare ?? "";
-  return { tag: match[1].toLowerCase(), attributes, text: html.slice(match[0].length).replace(/<[^>]+>/g, "").trim() };
+  for (const [, name, , double, single, bare] of match[2].matchAll(/([^\s=\/]+)(\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) attributes[name.toLowerCase()] = decode(double ?? single ?? bare ?? "");
+  const tag = match[1].toLowerCase();
+  const rest = html.slice(match[0].length);
+  // The element's own content, kept as written, so a fix never drops options, images or icons.
+  // Source code is cut at 600 characters, so content without its closing tag is not complete.
+  const closing = new RegExp(`</${tag}\\s*>\\s*$`, "i");
+  const text = decode(rest.replace(/<[^>]+>/g, "")).trim();
+  return { tag, attributes, text, inner: closing.test(rest) ? rest.replace(closing, "") : null };
+}
+
+// outerHTML and axe give attribute values with entities, which buildTag would encode a second time.
+function decode(value) {
+  return value.replace(/&(amp|quot|apos|lt|gt|#39|#x27);/gi, (entity, name) => ({ amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", "#39": "'", "#x27": "'" })[name.toLowerCase()] ?? entity);
 }
 
 const quote = (value) => String(value).replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
@@ -32,7 +43,8 @@ export function suggestFix(check) {
   const before = check.sourceCode ? check.sourceCode.split("\n")[0].slice(0, 600) : null;
   const tag = element?.tag;
   const inner = element?.text ?? "";
-  const withAttributes = (changes, text = inner) => buildTag(tag, { ...attributes, ...changes }, text);
+  const content = element?.inner ?? quote(inner);
+  const withAttributes = (changes, text = content) => buildTag(tag, { ...attributes, ...changes }, text);
 
   if (["label", "select-name", "sr-read-without-name"].includes(id) && ["input", "select", "textarea"].includes(tag)) {
     const fieldId = attributes.id || attributes.name || "field-1";
@@ -82,7 +94,7 @@ export function suggestFix(check) {
     return { explanation: "Use one h1 for the page title, then h2 for sections and h3 inside them, without skipping levels. Every heading needs text.", before, after: `<h1>Jobs</h1>\n<h2>Open roles</h2>\n<h3>Engineering</h3>`, language: "html", template: "headings" };
   }
   if (["nav-ambiguous-links", "sr-link-purpose", "sr-repeated-name"].includes(id) && tag === "a") {
-    return { explanation: "Keep the visible words, and add the destination for screen readers, so the links list tells the links apart.", before, after: withAttributes({}, `${inner || "Read more"}<span class="visually-hidden"> about the article title</span>`), language: "html", template: "link-context" };
+    return { explanation: "Keep the visible words, and add the destination for screen readers, so the links list tells the links apart.", before, after: withAttributes({}, `${element?.inner ?? quote(inner || "Read more")}<span class="visually-hidden"> about the article title</span>`), language: "html", template: "link-context" };
   }
   if (id === "kb-focus-hidden" || id === "kb-focus-covered") {
     return { explanation: "Either show the element while it has focus, or take it out of the Tab order while it is hidden.", before, after: withAttributes({ tabindex: "-1", "aria-hidden": "true" }), language: "html", template: "hidden-focus" };
@@ -97,7 +109,7 @@ export function suggestFix(check) {
 }
 
 // Rules whose fix discovery can try on the page and check again with axe.
-export const checkableRules = new Set(["label", "select-name", "button-name", "link-name", "image-alt", "input-image-alt", "label-content-name-mismatch", "tabindex", "heading-order", "empty-heading"]);
+export const checkableRules = new Set(["label", "select-name", "button-name", "link-name", "image-alt", "input-image-alt", "label-content-name-mismatch", "tabindex"]);
 
 export function addSuggestedFixes(checks) {
   for (const check of checks) {
