@@ -163,12 +163,19 @@ async function survivesForcedColors(page, index) {
         return [part.content, part.outlineStyle, part.outlineWidth, part.borderTopStyle, part.borderTopWidth, part.borderBottomStyle, part.borderBottomWidth].join(" ");
       }).join(" ");
       const { width, height } = element.getBoundingClientRect();
-      // A control that appears only on focus (hidden until :focus-within) is a visible change too.
       return [outline, ...parts, style.textDecorationLine, style.fontWeight, style.transform, `${Math.round(width)}x${Math.round(height)}`, pseudo, style.visibility, style.opacity, style.display].join("|");
     };
+    // A control shown only while its group has focus (visibility: hidden until :focus-within) refuses
+    // focus from a blurred page. Tab reached it from the stop before, so read it from there.
+    const before = window.__keyboard.stops[at - 1];
+    document.activeElement?.blur();
+    element.focus();
+    const direct = document.activeElement === element;
     element.blur();
+    if (!direct) before?.focus();
     const off = read();
     element.focus();
+    if (document.activeElement !== element) return true;
     const on = read();
     element.blur();
     return on !== off;
