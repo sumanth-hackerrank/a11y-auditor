@@ -222,3 +222,10 @@ test("the AI review adds a second opinion and never changes a result", async () 
   assert.equal(audit.checks[0].aiReview.announcement.suggestion, "Save, button");
   assert.equal(audit.checks[1].aiReview, undefined);
 });
+
+test("a full accuracy run below a threshold fails the gate", async () => {
+  const { belowThresholds } = await import("../src/aria-at.mjs");
+  assert.deepEqual(belowThresholds({ meanRecall: 0.95, ruleAgreementOnCapture: 0.97 }, { meanRecall: 0.94, ruleAgreementOnCapture: 0.96 }), []);
+  assert.deepEqual(belowThresholds({ meanRecall: 0.93, ruleAgreementOnCapture: 0.97 }, { meanRecall: 0.94 }), ["meanRecall is 0.930, below 0.94."]);
+  assert.equal(belowThresholds({}, { captureRate: 0.98 }).length, 1);
+});

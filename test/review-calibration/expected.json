@@ -1,0 +1,10 @@
+{
+  "about": "Seeded bugs for calibrating the AI pull request reviewers. A judge catches a bug when it reports a finding in that file within four lines of it.",
+  "bugs": [
+    { "diff": "off-by-one.diff", "file": "src/report-pages.mjs", "line": 6, "bug": "Loop runs one past the end and reads findings[findings.length]" },
+    { "diff": "shell-injection.diff", "file": "src/changed.mjs", "line": 8, "bug": "User input goes into a shell command" },
+    { "diff": "assignment-in-condition.diff", "file": "src/verdict.mjs", "line": 6, "bug": "Assignment instead of comparison, so every check counts as failed" },
+    { "diff": "missing-await.diff", "file": "src/save.mjs", "line": 6, "bug": "writeFile is not awaited, so rename can run before the file exists" },
+    { "diff": "inverted-check.diff", "file": "src/fetch-results.mjs", "line": 6, "bug": "Throws on success and parses error responses" }
+  ]
+}

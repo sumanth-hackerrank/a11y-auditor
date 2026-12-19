@@ -69,7 +69,7 @@ jobs:
           PLANS: ${{ inputs.plans }}
           LIMIT: ${{ inputs.limit }}
         run: |
-          args=(--aria-at aria-at-tests --at "${{ matrix.reader }}" --browser "${{ matrix.browser }}" --output results/aria-at --save-reports results/aria-at/reports-${{ matrix.reader }}.json)
+          args=(--aria-at aria-at-tests --at "${{ matrix.reader }}" --browser "${{ matrix.browser }}" --output results/aria-at --save-reports results/aria-at/reports-${{ matrix.reader }}.json --thresholds accuracy-thresholds.json)
           [ -n "$PLANS" ] && args+=(--plans "$PLANS")
           [ -n "$LIMIT" ] && args+=(--limit "$LIMIT")
           mkdir -p results/aria-at

@@ -1,0 +1,15 @@
+diff --git a/src/save.mjs b/src/save.mjs
+--- a/src/save.mjs
++++ b/src/save.mjs
+@@ -1,5 +1,13 @@
+ import { rename, writeFile } from "node:fs/promises";
+ 
++// Saves the report atomically: write a temporary file, then move it into place.
++export async function saveReport(file, report) {
++  const temporary = `${file}.tmp`;
++  writeFile(temporary, JSON.stringify(report));
++  await rename(temporary, file);
++  return file;
++}
++
+ export const encoding = "utf8";

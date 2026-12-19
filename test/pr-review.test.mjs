@@ -53,3 +53,15 @@ test("added lines that look like headers, a missing final newline, and the trail
   assert.deepEqual(chunks[0].lines.map((line) => line.trim()), ["1   one", "2 + ++ counter;", "3 + --- also code"]);
   assert.deepEqual([...commentable.get("src/c.mjs")], [1, 2, 3]);
 });
+
+test("calibration counts a seeded bug as caught only by a finding near it in the same file", async () => {
+  const { calibrationScore } = await import("../src/pr-review.mjs");
+  const bugs = [{ diff: "a.diff", file: "src/a.mjs", line: 6 }, { diff: "b.diff", file: "src/b.mjs", line: 8 }];
+  const score = calibrationScore(bugs, [
+    { model: "A", findings: [{ diff: "a.diff", file: "src/a.mjs", line: 7 }, { diff: "b.diff", file: "src/b.mjs", line: 30 }] },
+    { model: "B", findings: [{ diff: "a.diff", file: "src/a.mjs", line: 4 }] },
+  ]);
+  assert.equal(score.anyJudge, 0.5);
+  assert.equal(score.twoOrMore, 0.5);
+  assert.deepEqual(score.perModel, { A: 0.5, B: 0.5 });
+});
