@@ -77,7 +77,8 @@ function install() {
     },
     looks: () => stops.map((element) => (element.isConnected ? look(element) : null)),
     // Controls inside a menu, tab list, or radio group share one Tab stop, so the group counts as reached.
-    missed(selector) {
+    // keep: false looks without recording, for the trap probe, so the final list still has every miss.
+    missed(selector, keep = true) {
       const groups = "[role=menu],[role=menubar],[role=tablist],[role=radiogroup],[role=listbox],[role=tree],[role=grid],[role=treegrid],[role=toolbar]";
       const reached = (element) => stops.some((stop) => stop === element || stop.contains(element) || element.contains(stop));
       const addresses = new Set(stops.map((stop) => stop.href).filter(Boolean));
@@ -106,6 +107,7 @@ function install() {
         if (element.type === "radio" && stops.some((stop) => stop.type === "radio" && stop.name === element.name && stop.form === element.form)) return false;
         return !element.parentElement.closest(selector);
       }).map((element) => {
+        if (!keep) return { index: -1, text: textOf(element), removed: element.hasAttribute("tabindex") && element.tabIndex < 0, impossible: element.tabIndex < 0 && !element.hasAttribute("tabindex") };
         stops.push(element);
         return { index: stops.length - 1, text: textOf(element), tag: `${element.localName} ${element.className}`, removed: element.hasAttribute("tabindex") && element.tabIndex < 0, impossible: element.tabIndex < 0 && !element.hasAttribute("tabindex") };
       });
@@ -214,7 +216,7 @@ export async function keyboardPass(page, { limit = 400 } = {}) {
         const first = stops[0];
         // Coming back to the first stop while visible controls were never reached is a loop too.
         const unreached = stop.index === first?.index
-          ? (await page.evaluate((selector) => window.__keyboard.missed(selector), controls)).filter((item) => !item.impossible && !item.removed).length : 0;
+          ? (await page.evaluate((selector) => window.__keyboard.missed(selector, false), controls)).filter((item) => !item.impossible && !item.removed).length : 0;
         if (first && (stop.index !== first.index || unreached) && !stop.frame) {
           const loop = stops.slice(stops.findIndex((item) => item.index === stop.index));
           const leaves = async (keys) => {
@@ -271,7 +273,8 @@ export async function keyboardPass(page, { limit = 400 } = {}) {
 
   // Windows high contrast (forced colors) removes box shadows and background colors, so a focus style
   // made only of those disappears. Look again at controls that do show focus normally.
-  const shown = plain.filter((stop) => !silent.includes(stop)).slice(0, 12);
+  // Every visible stop that shows focus counts, also one whose style changed on focus (which "plain" leaves out).
+  const shown = stops.filter((stop) => !stop.frame && !stop.hidden && !stop.offscreen && !stop.covered && !silent.includes(stop)).slice(0, 12);
   if (shown.length) {
     await page.emulateMedia({ forcedColors: "active" });
     try {
@@ -362,13 +365,19 @@ export async function skipLinkCheck(page) {
       await page.locator(`a[href="${href.replaceAll('"', '\\"')}"]`).first().focus();
       await page.keyboard.press("Enter");
       await page.waitForTimeout(150);
-      await page.keyboard.press("Tab");
-      moved = await page.evaluate((value) => {
+      const landed = (value) => {
         const target = document.getElementById(decodeURIComponent(value.slice(1))) ?? document.getElementsByName(decodeURIComponent(value.slice(1)))[0];
         const active = document.activeElement;
         if (!target || !active || active === document.body) return false;
         return target === active || target.contains(active) || Boolean(target.compareDocumentPosition(active) & Node.DOCUMENT_POSITION_FOLLOWING);
-      }, href);
+      };
+      // A target that takes focus itself passes at once; otherwise the next Tab must land after it.
+      // When nothing focusable follows the target, that Tab leaves the page, so the target is checked first.
+      moved = await page.evaluate(landed, href);
+      if (!moved) {
+        await page.keyboard.press("Tab");
+        moved = await page.evaluate(landed, href);
+      }
     }
     if (!moved) {
       findings.push({
