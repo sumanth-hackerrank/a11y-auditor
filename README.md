@@ -101,6 +101,7 @@ Environment variables, all optional:
 | `GROQ_API_KEY` | none | Groq free tier key |
 | `AI_GATEWAY_API_KEY` | none | Vercel AI Gateway key, with `A11Y_AI_MODEL` set to a gateway model ID |
 | `A11Y_PLAN_MODEL`, `A11Y_JUDGE_MODEL` | none | older names for the model, still read |
+| `A11Y_VISION_MODEL` | none | the vision model for AI judgment checks on images, such as `qwen2.5vl:3b` |
 | `A11Y_VERAPDF` | `verapdf` | path to the veraPDF command, for checking linked PDFs |
 | `A11Y_VIDEO` | `off` | video of each run: `off`, `failures` (keep it only when the run did not pass), or `all`; `--video` on `audit` and `suite` does the same |
 | `A11Y_VIDEO_SIZE` | `medium` | `small` (640x360), `medium` (960x540), `large` (1280x720), or `WIDTHxHEIGHT` up to 1920x1080; `--video-size` does the same |
@@ -248,6 +249,21 @@ These came from asking what a careful tester does that scripted checks usually m
 - **Languages and direction.** An accessible name in another script with no `lang` (`sr-language-name`), and right-to-left text laid out left to right (`sr-direction`), join the existing checks for passages in another language.
 - **Signing in (WCAG 3.3.8).** Pasting into password and code fields must work (`sr-paste-blocked`), sign-in fields should say what they are with `autocomplete` (`sr-autocomplete-missing`), and a sum or copy-the-characters test needs another way past it (`sr-cognitive-test`).
 - **Linked PDFs.** If the free [veraPDF](https://verapdf.org) command line tool is installed (or `A11Y_VERAPDF` points to it), up to three same-site PDFs linked from each page are checked against PDF/UA (`pdf-not-accessible`). Without it, the report says the PDFs were not checked.
+
+## What is covered, and AI checks for the rest
+
+[docs/coverage.md](docs/coverage.md) lists all 55 WCAG 2.2 level A and AA success criteria and says, for each one, whether the auditor decides it fully, partly, or not at all, and which rules check it. It is generated from the rule tables by `node src/coverage-map.mjs`, a unit test fails if it is out of date, and every HTML report ends with the same map. A criterion with no finding is not a pass unless it is fully automated.
+
+Some checkpoints need judgment: whether alt text describes its image, whether a link or button says where it goes in its context, whether a heading describes its section, and whether a label says what to enter. `--ai-judgment` on `discover` or `auto` asks a model about each one:
+
+```sh
+npm run discover -- --url https://example.com --ai-judgment                      # auto-detects a CLI or Ollama
+A11Y_AI_PROVIDER=ollama A11Y_AI_MODEL=qwen2.5:7b A11Y_VISION_MODEL=qwen2.5vl:3b npm run discover -- --url https://example.com --ai-judgment
+```
+
+- Its findings are marked **AI finding**, say how sure the model was, and give its evidence. They are advisory and never change a verdict.
+- Images go to a vision model (`A11Y_VISION_MODEL`) with a screenshot of the image; text items go to the text model, several at a time.
+- **How far to trust each check is measured.** `node src/judgment-agreement.mjs --act <path>` runs each check on W3C ACT test cases for the same question and on the labeled pages in `fixtures/judgment`, and reports its agreement with the expert verdicts. Only a check that agrees on at least 95% of cases (and on at least 8) counts as automated; the rest are marked "AI-assisted, needs review". The last measured numbers live in `ai-agreement.json`, which the coverage map and the reports read, and the weekly AI judgment workflow fails if a check marked automated falls below the bar.
 
 ## Multi-model review of pull requests
 
