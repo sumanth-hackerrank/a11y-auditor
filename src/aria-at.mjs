@@ -370,6 +370,10 @@ export function summarizeAccuracy(allRows) {
     ruleAgreementOnCapture: agree("fromCapture"),
     aiJudged: verdicts("fromAi").length,
     aiAgreementOnCapture: agree("fromAi"),
+    // The same assertions as the phrase checks, for a like-for-like comparison.
+    aiJudgedWherePhraseJudged: measured.flatMap((row) => row.assertions.filter((item) => typeof item.fromAi === "boolean" && typeof item.fromCapture === "boolean")).length,
+    aiAgreementWherePhraseJudged: ratio(measured.flatMap((row) => row.assertions.filter((item) => typeof item.fromAi === "boolean" && typeof item.fromCapture === "boolean")).filter((item) => item.fromAi === item.human).length,
+      measured.flatMap((row) => row.assertions.filter((item) => typeof item.fromAi === "boolean" && typeof item.fromCapture === "boolean")).length),
     missedByCapture: missed.length,
     notScored: unscored,
     disagreementsFromCapture: fromCaptureOnly,
@@ -393,6 +397,7 @@ export function markdownReport({ at, summary, rows, meta }) {
     `| Phrase checks that agree with the human verdict, using the human output | ${percent(summary.ruleAgreementOnHumanOutput)} of ${summary.ruleJudgedOnHumanOutput} |`,
     `| Phrase checks that agree with the human verdict, using the automated capture | ${percent(summary.ruleAgreementOnCapture)} of ${summary.ruleJudgedOnCapture} |`,
     `| AI checks that agree with the human verdict, using the automated capture | ${summary.aiJudged ? `${percent(summary.aiAgreementOnCapture)} of ${summary.aiJudged}${meta.ai ? ` (${meta.ai})` : ""}` : "not run"} |`,
+    ...(summary.aiJudged ? [`| AI checks that agree with the person, on the assertions the phrase checks decided | ${percent(summary.aiAgreementWherePhraseJudged)} of ${summary.aiJudgedWherePhraseJudged} |`] : []),
     `| Conveyed according to the person, missed in the capture | ${summary.missedByCapture} |`,
     `| Not conveyed according to the person, found in the capture | ${summary.falseAlarmsOnCapture} |`,
     `| Disagreements caused by the capture (the check agrees on the person's own output) | ${summary.disagreementsFromCapture} |`,

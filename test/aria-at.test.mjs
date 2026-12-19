@@ -195,7 +195,7 @@ function mocked(output) {
 }
 
 test("the AI judge returns one verdict per assertion, in order, and marks gaps", async () => {
-  const model = mocked({ verdicts: [{ index: 1, conveyed: false, reason: "No state was spoken." }, { index: 0, conveyed: true, reason: "Said tick box." }] });
+  const model = mocked({ verdicts: [{ index: 1, holds: false, reason: "No state was spoken." }, { index: 0, holds: true, reason: "Said tick box." }] });
   const verdicts = await judgeSpeech({ model, screenReader: "voiceover", speech: ["Lettuce, tick box"], assertions: ["Role 'checkbox' is conveyed", "State 'not checked' is conveyed", "Name 'Lettuce' is conveyed"] });
   assert.deepEqual(verdicts.map(({ conveyed }) => conveyed), [true, false, null]);
   assert.match(JSON.stringify(model.doGenerateCalls[0].prompt), /tick box/);
@@ -206,7 +206,7 @@ test("the AI review adds a second opinion and never changes a result", async () 
   const model = new MockLanguageModelV3({
     doGenerate: async () => ({
       content: [{ type: "text", text: JSON.stringify(call++ === 0
-        ? { verdicts: [{ index: 0, conveyed: true, reason: "ok" }, { index: 1, conveyed: false, reason: "Only 'clickable' was said." }] }
+        ? { verdicts: [{ index: 0, holds: true, reason: "ok" }, { index: 1, holds: false, reason: "Only 'clickable' was said." }] }
         : { meaningful: false, problems: ["The role is missing."], suggestion: "Save, button" }) }],
       finishReason: { unified: "stop" }, usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } }, warnings: [],
     }),

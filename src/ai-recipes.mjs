@@ -7,7 +7,7 @@ import { generateJson } from "./ai-models.mjs";
 const verdictSchema = z.strictObject({
   verdicts: z.array(z.strictObject({
     index: z.number().int().min(0),
-    conveyed: z.boolean(),
+    holds: z.boolean().nullable(),
     reason: z.string(),
   })),
 });
@@ -16,25 +16,24 @@ const readerNames = { nvda: "NVDA", voiceover: "VoiceOver on macOS", jaws: "JAWS
 
 const judgeSystem = [
   "You check screen reader announcements for accessibility testing.",
-  "For each numbered assertion, decide only from the announcement text whether the screen reader conveyed it.",
-  "Accept the screen reader's usual wording for roles and states, for example 'check box' or 'tick box' for checkbox, 'unticked' for not checked, 'grouping' for group, 'selected' for a checked radio button.",
-  "A name, value, or position is conveyed only if its words are present. Do not assume anything that was not spoken.",
-  "For an assertion that says something is NOT conveyed, answer conveyed: true when it was correctly left out.",
+  "For each numbered assertion, decide only from the announcement text whether the assertion is true. Answer holds: true or holds: false.",
+  "Accept the screen reader's usual wording for roles and states, for example 'check box' or 'tick box' for checkbox, 'unticked' for not checked, 'grouping' for group, 'selected' for a checked radio button, 'table' only for a table and not for a grid.",
+  "A name, value, number, or position is conveyed only if its words or digits are actually in the announcement. Never assume anything that was not spoken.",
+  "Some assertions say that something is NOT conveyed. Such an assertion holds when the thing is absent from the announcement. For example, 'Numeric value 90 is not conveyed' holds for 'Seek slider 1 minute 30 seconds'.",
+  "Text cannot show a mode switch, a sound, or anything else that is not spoken words. For such an assertion answer holds: null.",
   "Answer every assertion once, with a reason of fewer than ten words.",
 ].join(" ");
 
+const verdictItem = z.strictObject({ index: z.number().int().min(0), holds: z.boolean().nullable(), reason: z.string() });
 const batchSchema = z.strictObject({
-  results: z.array(z.strictObject({
-    item: z.number().int().min(0),
-    verdicts: z.array(z.strictObject({ index: z.number().int().min(0), conveyed: z.boolean(), reason: z.string() })),
-  })),
+  results: z.array(z.strictObject({ item: z.number().int().min(0), verdicts: z.array(verdictItem) })),
 });
 
 const inOrder = (assertions, verdicts) => {
   const byIndex = new Map((verdicts ?? []).map((verdict) => [verdict.index, verdict]));
   return assertions.map((_, index) => {
     const verdict = byIndex.get(index);
-    return verdict ? { conveyed: verdict.conveyed, reason: verdict.reason } : { conveyed: null, reason: "The model gave no answer." };
+    return verdict ? { conveyed: verdict.holds ?? verdict.conveyed ?? null, reason: verdict.reason } : { conveyed: null, reason: "The model gave no answer." };
   });
 };
 

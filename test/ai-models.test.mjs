@@ -36,12 +36,12 @@ test("a command line tool reads the prompt on standard input, and its answer is 
   const folder = await mkdtemp(join(tmpdir(), "ai-cli-"));
   const tool = join(folder, "fake-ai");
   await writeFile(tool, `#!/usr/bin/env node
+if (process.argv.includes("--version")) { console.log("1.0"); process.exit(0); }
 let input = "";
 process.stdin.on("data", (chunk) => { input += chunk; });
 process.stdin.on("end", () => {
-  if (process.argv.includes("--version")) return console.log("1.0");
   const asked = input.includes("JSON Schema") && input.includes("tick box");
-  console.log("Here is the answer:\\n" + JSON.stringify({ results: [{ item: 0, verdicts: [{ index: 0, conveyed: asked, reason: "Said tick box." }] }] }));
+  console.log("Here is the answer:\\n" + JSON.stringify({ results: [{ item: 0, verdicts: [{ index: 0, holds: asked, reason: "Said tick box." }] }] }));
 });
 `);
   await chmod(tool, 0o755);
@@ -59,7 +59,7 @@ process.stdin.on("end", () => {
 test("a batch answer is matched to its items in order, and a missing item gets no verdict", async () => {
   const model = new MockLanguageModelV3({
     doGenerate: async () => ({
-      content: [{ type: "text", text: JSON.stringify({ results: [{ item: 1, verdicts: [{ index: 0, conveyed: false, reason: "No name." }] }] }) }],
+      content: [{ type: "text", text: JSON.stringify({ results: [{ item: 1, verdicts: [{ index: 0, holds: false, reason: "No name." }] }] }) }],
       finishReason: { unified: "stop" }, usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } }, warnings: [],
     }),
   });
@@ -70,7 +70,7 @@ test("a batch answer is matched to its items in order, and a missing item gets n
 test("the accuracy run fills in AI verdicts per assertion, and leaves rows without speech alone", async () => {
   const model = new MockLanguageModelV3({
     doGenerate: async () => ({
-      content: [{ type: "text", text: JSON.stringify({ results: [{ item: 0, verdicts: [{ index: 0, conveyed: true, reason: "ok" }, { index: 1, conveyed: false, reason: "missing" }] }] }) }],
+      content: [{ type: "text", text: JSON.stringify({ results: [{ item: 0, verdicts: [{ index: 0, holds: true, reason: "ok" }, { index: 1, holds: false, reason: "missing" }] }] }) }],
       finishReason: { unified: "stop" }, usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } }, warnings: [],
     }),
   });

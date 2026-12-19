@@ -14,19 +14,22 @@ Expect about two thirds of the faults on a new page. The last row shows that the
 
 ## Speech compared with people
 
-Measured on 19 December 2026 with the [accuracy run](../11-accuracy-and-ai.md) on GitHub's macOS and Windows runners, against final W3C ARIA-AT results for every Tab and Shift+Tab scenario.
+Measured on 19 December 2026 with the [accuracy run](../11-accuracy-and-ai.md) on GitHub's runners, against final W3C ARIA-AT results for every Tab and Shift+Tab scenario. As in ARIA-AT's own scores, only must and should assertions count.
 
-| Measure | NVDA, 91 scenarios from 28 plans | VoiceOver, 83 scenarios from 26 plans |
-| --- | --- | --- |
-| Speech captured | 100% | 100% |
-| Words of the human output also captured | 99% | 94% |
-| Scenarios with at least 80% of those words | 96% | 86% |
-| Phrase checks that agree with the person, on their own output | 98% of 384 | 94% of 344 |
-| Phrase checks that agree with the person, on the automated capture | 98% of 384 | 89% of 344 |
+| Measure | NVDA and Chrome, 91 scenarios | VoiceOver and Chromium, 83 scenarios | VoiceOver and Safari on macOS 26, 83 scenarios |
+| --- | --- | --- | --- |
+| Words of the human output also captured | 100% | 94% | 91% |
+| Phrase checks that agree with the person, on their own output | 100% of 315 | 99% of 281 | 99% of 281 |
+| Phrase checks that agree with the person, on the automated capture | 100% of 315 | 97% of 281 | 95% of 281 |
 
-Most VoiceOver differences come from the browser. ARIA-AT used Safari, and in Chromium VoiceOver left out group and tab list names, such as "Sandwich Condiments", and added list sizes. Most remaining disagreements are human results that do not match the recorded output, so the true agreement is slightly higher. Assertions that phrase checks cannot decide, such as mode switches, were not counted.
+What is left:
 
-## Correct results
+- **People's verdicts that contradict their own recorded output**: 3 VoiceOver assertions. For example, the person recorded "Regular crust radio button, 1 of 3" and marked "Regular crust" as not conveyed.
+- **Chromium differences**: in Chromium, VoiceOver leaves out group names such as "Sandwich Condiments" and says "collapsed" on menu buttons, which it does not in Safari. The Safari run has none of these.
+- **Safari key handling**: in 6 Safari scenarios, Tab skipped links inside a disclosure or tab panel, or Shift+Tab from the first radio button moved to the next one. These are why Safari captures fewer words than Chromium overall, although it matches people better wherever the keys behave the same.
+- **VoiceOver phrases spoken quickly**: sampling VoiceOver's last phrase can miss a short phrase such as "Entering … table", or a group name spoken late.
+
+## Correct results## Correct results
 
 - In a check with real speech on 17 websites, 24 of 31 reported failures were clearly audible. In 5 others the visible text was still spoken, so they mainly affect voice control. In 2, VoiceOver said something useful although the label was missing.
 - The custom rules wrongly failed none of 418 correct W3C cases after fixes. The first run wrongly failed 3.
