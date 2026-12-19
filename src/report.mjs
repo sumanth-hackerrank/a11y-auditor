@@ -11,6 +11,7 @@ try {
       format: { type: "string", default: "html" },
       output: { type: "string" },
       title: { type: "string", default: "Accessibility audit" },
+      "redact-screenshots": { type: "boolean" },
     },
   });
   if (!positionals.length || !["html", "json", "xlsx"].includes(values.format)) {
@@ -28,7 +29,7 @@ try {
   const output = values.output ?? `results/export.${values.format}`;
   if (values.format === "html") {
     const workbook = await writeViolations(`${output.replace(/\.html$/i, "")}-violations.xlsx`, entries);
-    await writeHtmlReport(output, entries, values.title, { workbook });
+    await writeHtmlReport(output, entries, values.title, { workbook, redact: values["redact-screenshots"] });
   } else if (values.format === "xlsx") await writeViolations(output, entries);
   else await writeJson(output, entries.map(({ run }) => run));
   console.log(resolve(output));

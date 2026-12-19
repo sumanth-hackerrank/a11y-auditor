@@ -46,6 +46,7 @@ try {
       shard: { type: "string" },
       baselines: { type: "string" },
       history: { type: "string" },
+      "redact-screenshots": { type: "boolean" },
       "update-baseline": { type: "boolean" },
       cases: { type: "string" },
     },
@@ -108,7 +109,7 @@ try {
   const htmlPath = join(values.output, "index.html");
   const workbook = await writeViolations(join(values.output, "violations.xlsx"), entries);
   const history = values.history ? await appendHistory(resolve(values.history), entries.map(({ run }) => run)) : [];
-  await writeHtmlReport(htmlPath, entries, suite.name, { workbook, history });
+  await writeHtmlReport(htmlPath, entries, suite.name, { workbook, history, redact: values["redact-screenshots"] });
   console.log(`Suite ${result}. Open ${resolve(htmlPath)}. Evidence index ${summaryPath}.`);
   process.exitCode = ["runner-error", "incomplete"].includes(result) ? 2 : result === "fail" ? 1 : 0;
 } catch (error) {

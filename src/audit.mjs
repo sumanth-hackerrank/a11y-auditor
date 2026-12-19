@@ -548,7 +548,7 @@ export async function runAudit(values, sharedSession) {
   await writeJson(reportPath, evidence);
   const entries = [{ run: evidence, source: reportPath }];
   await writeViolations(workbookPath, entries);
-  await writeHtmlReport(htmlPath, entries, "Accessibility audit", { workbook: workbookPath });
+  await writeHtmlReport(htmlPath, entries, "Accessibility audit", { workbook: workbookPath, redact: values["redact-screenshots"] });
   console.log(`${report.result}: ${htmlPath}`);
   console.log(`JSON evidence: ${reportPath}`);
   console.log(`Excel violations: ${workbookPath}`);
@@ -561,7 +561,7 @@ if (import.meta.main) {
   try {
     const { values } = parseArgs({ options: Object.fromEntries([
       ...["case", "url", "role", "ready", "storage-state", "mac-driver", "fault", "report", "html", "xlsx", "share-url", "artifact-base-url", "browser", "focus-ms", "settle-ms", "speech-ms", "status-ms", "ready-ms", "quiet-ms", "vision-batch", "baseline"].map((key) => [key, { type: "string" }]),
-      ...["browser-only", "private-evidence", "allow-draft", "keep-cookies", "deny-permissions", "vision", "no-focus-map", "update-baseline"].map((key) => [key, { type: "boolean" }]),
+      ...["browser-only", "private-evidence", "allow-draft", "keep-cookies", "deny-permissions", "vision", "no-focus-map", "update-baseline", "redact-screenshots"].map((key) => [key, { type: "boolean" }]),
     ]) });
     process.exitCode = (await runAudit(values)).code;
   } catch (error) {
