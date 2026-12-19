@@ -50,8 +50,8 @@ export const shortClock = (ms) => {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 };
 
-// WebVTT text: a cue can't hold a blank line or the "-->" arrow.
-const cueText = (text) => String(text).replace(/-->/g, "→").replace(/\r?\n\s*\r?\n/g, "\n").trim() || " ";
+// WebVTT text: a cue can't hold a blank line or the "-->" arrow, and &, < and > are markup.
+const cueText = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/--&gt;/g, "→").replace(/\r?\n\s*\r?\n/g, "\n").trim() || " ";
 
 export function webVtt(cues) {
   return `WEBVTT\n\n${cues.filter((cue) => cue.end > cue.start).map((cue, index) => `${index + 1}\n${clock(cue.start)} --> ${clock(cue.end)}\n${cueText(cue.text)}\n`).join("\n")}`;
@@ -94,6 +94,7 @@ export async function startVideo(page, settings, { file, redact = false, realRea
   // With screenshots pixelated, the video is blurred too: one overlay with no text, so nothing is read out.
   if (redact) await page.screencast.showOverlay('<div aria-hidden="true" style="position:fixed;inset:0;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);pointer-events:none"></div>').catch((error) => log(`Video: blur failed: ${error.message}`));
   let stopped = false;
+  let length = 0;
   return {
     file, redacted: redact, overlays,
     now: () => Date.now() - started,
@@ -111,9 +112,9 @@ export async function startVideo(page, settings, { file, redact = false, realRea
       }
     },
     async stop() {
-      if (stopped) return Date.now() - started;
+      if (stopped) return length;
       stopped = true;
-      const length = Date.now() - started;
+      length = Date.now() - started;
       await page.screencast.stop().catch((error) => log(`Video: saving failed: ${error.message}`));
       return length;
     },

@@ -36,6 +36,8 @@ export function virtualReader() {
     }
     await target.evaluate(async () => {
       await window.__guidepupVirtual.virtual.start({ container: document.body, displayCursor: false });
+      // Starting reads the first item; that is not speech from the step, so it is cleared.
+      await window.__guidepupVirtual.virtual.clearSpokenPhraseLog();
       window.__guidepupVirtualStarted = true;
     });
   }
@@ -74,8 +76,15 @@ export function virtualReader() {
         }).catch(() => {});
       }
     },
-    virtual: async (command) => run((name) => window.__guidepupVirtual.virtual[name](), command),
+    // A journey can start with a virtual-cursor step, or have one after a page load, so attach first.
+    async virtual(command, target) {
+      if (target ?? page) await attach(target ?? page);
+      return run((name) => window.__guidepupVirtual.virtual[name](), command);
+    },
     positions: false,
-    cursorNext: () => run(() => window.__guidepupVirtual.virtual.next()),
+    async cursorNext(target) {
+      if (target ?? page) await attach(target ?? page);
+      return run(() => window.__guidepupVirtual.virtual.next());
+    },
   };
 }

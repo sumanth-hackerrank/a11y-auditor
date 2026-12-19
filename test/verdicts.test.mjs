@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addReasons, applyWaivers } from "../src/verdicts.mjs";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { addReasons, applyWaivers, loadWaivers } from "../src/verdicts.mjs";
 
 test("every check gets a reason, and a reason already given is kept", () => {
   const checks = addReasons([
@@ -33,4 +36,18 @@ test("a waiver marks matching findings until it expires, then they count again",
   const elsewhere = { ...run(), target: "https://example.com/home" };
   applyWaivers(elsewhere, [waiver], new Date("2027-01-10"));
   assert.equal(elsewhere.checks[0].result, "fail", "a waiver for one page does not apply on another");
+});
+
+test("only decided findings can be waived, and every waiver needs a real end date", async () => {
+  const run = { checks: [{ id: "kb-trap", result: "needs-review" }, { id: "kb-trap", result: "inconclusive" }, { id: "kb-trap", result: "advisory" }] };
+  applyWaivers(run, [{ rule: "kb-trap", reason: "Known", expires: "2099-01-01" }], new Date("2027-01-01"));
+  assert.deepEqual(run.checks.map(({ result }) => result), ["needs-review", "inconclusive", "waived"]);
+  const folder = await mkdtemp(join(tmpdir(), "waivers-"));
+  for (const expires of [undefined, "31/03/2027", "2027-02-30"]) {
+    await writeFile(join(folder, "w.json"), JSON.stringify({ waivers: [{ rule: "label", reason: "Known", expires }] }));
+    await assert.rejects(loadWaivers(join(folder, "w.json")), /end date/);
+  }
+  const forever = { checks: [{ id: "label", result: "fail" }] };
+  applyWaivers(forever, [{ rule: "label", reason: "Known" }], new Date("2027-01-01"));
+  assert.equal(forever.checks[0].result, "fail", "a waiver without a date does not apply");
 });

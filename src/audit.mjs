@@ -171,7 +171,7 @@ async function runStep(page, reader, step, index, report, timing, journey) {
     }
     await reader.clearSpokenPhraseLog();
     try {
-      await reader.virtual(step.virtual.command);
+      await reader.virtual(step.virtual.command, page);
     } catch (error) {
       record("virtual", "blocked", { reason: errorMessage(error) });
       journey.focus = null;

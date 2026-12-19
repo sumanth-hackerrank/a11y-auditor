@@ -158,7 +158,10 @@ async function survivesForcedColors(page, index) {
       const style = getComputedStyle(element);
       const outline = style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0 ? `${style.outlineStyle} ${style.outlineWidth} ${style.outlineOffset}` : "none";
       const parts = ["Top", "Right", "Bottom", "Left"].map((side) => (style[`border${side}Style`] === "none" ? "0" : `${style[`border${side}Style`]} ${style[`border${side}Width`]}`));
-      const pseudo = ["::before", "::after"].map((name) => getComputedStyle(element, name).content).join(" ");
+      const pseudo = ["::before", "::after"].map((name) => {
+        const part = getComputedStyle(element, name);
+        return [part.content, part.outlineStyle, part.outlineWidth, part.borderTopStyle, part.borderTopWidth, part.borderBottomStyle, part.borderBottomWidth].join(" ");
+      }).join(" ");
       const { width, height } = element.getBoundingClientRect();
       return [outline, ...parts, style.textDecorationLine, style.fontWeight, style.transform, `${Math.round(width)}x${Math.round(height)}`, pseudo].join("|");
     };
