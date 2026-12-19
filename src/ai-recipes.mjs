@@ -87,9 +87,24 @@ const reviewSchema = z.strictObject({
   suggestion: z.string(),
 });
 
+// What a good result looks like for each checkpoint, so the model judges against the same points a
+// tester would. The answers stay advisory: the scripted checks decide the verdict.
+export const rubrics = {
+  "4.1.2.a": ["The name says what the control does, in words a sighted user would also recognise.", "The role matches how the control behaves (button, link, checkbox, tab).", "Any state that matters (pressed, expanded, checked, selected, disabled) is announced.", "Nothing is said twice, and no developer text (ids, class names) is read."],
+  "4.1.3.a": ["The message says what happened (saved, sent, 3 results), not only that something changed.", "It is short enough to hear in full before the next key press.", "It does not move focus or repeat the whole page."],
+  "2.4.6.a": ["The heading names the topic of the section below it.", "Headings at one level can be told apart out of context."],
+  "2.4.6.b": ["The label says what to enter or choose.", "Required fields and formats are part of the label or its description."],
+  "1.1.1.a": ["The text says where the image link goes or what it does, not what the picture shows."],
+  "1.1.1.b": ["The text gives the information the image gives, in one or two sentences.", "It does not start with \"image of\"."],
+  "2.4.4.a": ["The link text, with its sentence or list item, says where the link goes.", "Links to different places have different text."],
+  "3.3.1.b": ["The error names the field.", "It says how to fix the problem."],
+};
+export const rubricFor = (checkpoint) => rubrics[checkpoint] ?? rubrics[String(checkpoint).replace(/\.[a-z]$/, ".a")] ?? [];
+
 // Recipe 2: says whether an announcement makes sense to someone who cannot see the page, for
 // example a name that only says "button" or repeats itself, and suggests a better one.
-export async function reviewAnnouncement({ model, screenReader, speech, context = "", timeoutMs = 45_000 }) {
+export async function reviewAnnouncement({ model, screenReader, speech, context = "", checkpoint = "4.1.2.a", timeoutMs = 45_000 }) {
+  const rubric = rubricFor(checkpoint);
   return generateJson({
     model, timeoutMs, maxOutputTokens: 1000, schema: reviewSchema,
     system: [
@@ -97,8 +112,9 @@ export async function reviewAnnouncement({ model, screenReader, speech, context 
       "Judge whether a blind user could tell what the control is, what it does, and its state.",
       "List concrete problems such as a missing or vague name, a name that repeats the role, or a missing state. Leave the list empty when there are none.",
       "Suggest a better announcement in the screen reader's style, or an empty string when none is needed.",
+      ...(rubric.length ? ["Check it against each point of this rubric, and list each point it misses as a problem:", ...rubric.map((point, index) => `${index + 1}. ${point}`)] : []),
     ].join(" "),
-    prompt: JSON.stringify({ screenReader: readerNames[screenReader] ?? screenReader, announcement: speech, context }),
+    prompt: JSON.stringify({ screenReader: readerNames[screenReader] ?? screenReader, announcement: speech, context, checkpoint }),
   });
 }
 
@@ -121,8 +137,8 @@ export async function reviewReport(report, { model, label, limit = 40, concurren
     if (wait > 0) await new Promise((done) => setTimeout(done, wait));
     try {
       const verdicts = await judgeSpeech({ model, screenReader: report.screenReader, speech: check.announcements, assertions });
-      const review = check.id === "4.1.2.a"
-        ? await reviewAnnouncement({ model, screenReader: report.screenReader, speech: check.announcements, context: `Expected: ${assertions.join("; ")}` })
+      const review = ["4.1.2.a", "4.1.3.a"].includes(check.id)
+        ? await reviewAnnouncement({ model, screenReader: report.screenReader, speech: check.announcements, context: `Expected: ${assertions.join("; ")}`, checkpoint: check.id })
         : null;
       check.aiReview = { model: name, assertions: assertions.map((text, index) => ({ text, ...verdicts[index] })), ...(review && { announcement: review }) };
     } catch (error) {

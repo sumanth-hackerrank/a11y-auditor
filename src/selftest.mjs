@@ -62,7 +62,7 @@ async function main() {
       try {
         const run = await scanState(browser, { name: entry.page, actions: [] }, {
           url, target: entry.page, source, browserName: "chromium", restricted: false, role: "practice", live: false, interact: true, tabLimit: 80,
-          explore: entry.explore ? 80 : 0, exploreSeed: 1,
+          explore: entry.explore ? 80 : 0, exploreSeed: 1, submitForms: Boolean(entry.submit),
           ariaBaseline: join(folder, "snapshots", entry.page.replace(/\.html$/, ".yml")), updateAria: values["update-snapshots"],
         });
         await writeFile(source, JSON.stringify(run, null, 2));

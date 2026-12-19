@@ -101,6 +101,7 @@ Environment variables, all optional:
 | `GROQ_API_KEY` | none | Groq free tier key |
 | `AI_GATEWAY_API_KEY` | none | Vercel AI Gateway key, with `A11Y_AI_MODEL` set to a gateway model ID |
 | `A11Y_PLAN_MODEL`, `A11Y_JUDGE_MODEL` | none | older names for the model, still read |
+| `A11Y_VERAPDF` | `verapdf` | path to the veraPDF command, for checking linked PDFs |
 | `A11Y_VIDEO` | `off` | video of each run: `off`, `failures` (keep it only when the run did not pass), or `all`; `--video` on `audit` and `suite` does the same |
 | `A11Y_VIDEO_SIZE` | `medium` | `small` (640x360), `medium` (960x540), `large` (1280x720), or `WIDTHxHEIGHT` up to 1920x1080; `--video-size` does the same |
 | `A11Y_VIDEO_FPS` | `10` | frames a second, 1 to 30 |
@@ -237,6 +238,16 @@ These came from asking what a careful tester does that scripted checks usually m
 
 - **Shared parts reported once.** A finding inside the site header, footer, navigation, or a named form says so, and `auto` groups the pages that share it, so it is fixed once.
 - **High contrast mode.** Focus is checked again with Windows high contrast (forced colors) turned on. A focus style made only of a shadow or a background colour disappears there (`kb-no-indicator-forced-colors`).
+
+## Forms, sign-in, languages, and documents
+
+- **Form errors.** Discovery with `--interact --submit-empty-forms` sends each form empty and checks that every field showing an error is marked invalid and linked to its message (`sr-error-not-associated`), as well as that the message is announced.
+- **States after a press.** A control that changes its look when pressed (a class such as `active` or `selected`) must change an ARIA state too (`sr-state-not-updated`).
+- **Single-page apps.** A link that changes the address without loading a page must move focus to the new content or announce it (`sr-route-focus`).
+- **Voice Control names.** A name that contains the visible label passes WCAG, but Voice Control on a Mac needs the exact words, and iPhone and iPad need the name to start with them. Those are listed as advisories (`sr-voice-control-name`).
+- **Languages and direction.** An accessible name in another script with no `lang` (`sr-language-name`), and right-to-left text laid out left to right (`sr-direction`), join the existing checks for passages in another language.
+- **Signing in (WCAG 3.3.8).** Pasting into password and code fields must work (`sr-paste-blocked`), sign-in fields should say what they are with `autocomplete` (`sr-autocomplete-missing`), and a sum or copy-the-characters test needs another way past it (`sr-cognitive-test`).
+- **Linked PDFs.** If the free [veraPDF](https://verapdf.org) command line tool is installed (or `A11Y_VERAPDF` points to it), up to three same-site PDFs linked from each page are checked against PDF/UA (`pdf-not-accessible`). Without it, the report says the PDFs were not checked.
 
 ## Multi-model review of pull requests
 

@@ -31,11 +31,19 @@ const patterns = {
   "sr-hint-not-linked": ["<div><label for='a'>Number</label><p class='form-hint'>It is on your payslip.</p><input id='a'></div>", "<div><label for='a'>Number</label><p id='h' class='form-hint'>It is on your payslip.</p><input id='a' aria-describedby='h'></div>"],
   "sr-error-not-identified": ["<form><div role='alert'>You need to fix the errors on this page.</div><label>Surname <input></label></form>", "<form><div role='alert'>There is an error. Surname is missing.</div><label>Surname <input></label></form>"],
   "sr-language-part": [`<p>${long}.</p>`, `<p lang="es">${long}.</p><p>The word siesta and the name Los Angeles are fine in this sentence for you.</p>`],
+  "sr-voice-control-name": ["<button aria-label='Search the catalogue'>Search</button>", "<button>Search the catalogue</button><button aria-label='Search'>Search</button>"],
+  "sr-language-name": ["<button aria-label='खोजें'>🔍</button>", "<button aria-label='खोजें' lang='hi'>🔍</button>"],
+  "sr-direction": ["<p lang='ar'>مرحبا بكم في متجرنا الجديد، افتح 2024!</p>", "<p lang='ar' dir='rtl'>مرحبا بكم في متجرنا الجديد، افتح 2024!</p>"],
+  "sr-paste-blocked": ["<form><label>Password <input type='password' autocomplete='current-password' onpaste='return false'></label></form>", "<form><label>Password <input type='password' autocomplete='current-password'></label></form>"],
+  "sr-autocomplete-missing": ["<form><label>Username <input name='username'></label></form>", "<form><label>Username <input name='username' autocomplete='username'></label></form>"],
+  "sr-cognitive-test": ["<form><label>What is 3 + 4? <input name='sum'></label></form>", "<form><label>What is 3 + 4? <input name='sum'></label><button type='button'>Email me a code instead</button></form>"],
   "sr-language-page": [`<p>${long}. ${long}.</p>`, "<p>This is the page that you read with a screen reader, and it is in the language that the page declares for you.</p>", "fr"],
 };
 // Seeded in verify-interact.mjs, in the practice site that npm run selftest checks, or in the patterns above.
 const interactRules = ["sr-change-silent", "sr-message-silent", "nav-ambiguous-links", "sr-abbreviation", "sr-decorative-alt", "sr-link-as-button", "sr-no-bypass", "sr-opened-silently", "sr-dialog-role",
-  "sr-dialog-focus", "sr-form-message-silent", "sr-error-not-identified", "sr-reading-jump", "sr-text-not-read", "sr-control-not-read", "sr-read-without-name", "sr-image-not-read", ...Object.keys(speechRules).filter((rule) => rule.startsWith("kb-")), ...Object.keys(patterns).map((key) => key.split(" ")[0])];
+  "sr-dialog-focus", "sr-form-message-silent", "sr-error-not-identified", "sr-error-not-associated", "sr-state-not-updated", "sr-route-focus",
+  // Needs veraPDF, so its report reading is unit-tested instead (test/pdf-check.test.mjs).
+  "pdf-not-accessible", "sr-reading-jump", "sr-text-not-read", "sr-control-not-read", "sr-read-without-name", "sr-image-not-read", ...Object.keys(speechRules).filter((rule) => rule.startsWith("kb-")), ...Object.keys(patterns).map((key) => key.split(" ")[0])];
 const browser = await chromium.launch();
 async function scan(query, prepare) {
   const page = await browser.newPage();

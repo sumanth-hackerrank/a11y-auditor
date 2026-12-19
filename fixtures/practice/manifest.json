@@ -1,5 +1,5 @@
 {
-  "about": "Planted accessibility bugs. Each page must raise at least one rule from each group in expect. Clean pages must raise no fail or needs-review finding. fix names the suggested fix template one of the findings must carry; fixVerified means discovery must also have checked that fix on the page. by names the tool that must make the catch. explore runs the keyboard explorer on the page.",
+  "about": "Planted accessibility bugs. Each page must raise at least one rule from each group in expect. Clean pages must raise no fail or needs-review finding. fix names the suggested fix template one of the findings must carry; fixVerified means discovery must also have checked that fix on the page. by names the tool that must make the catch. explore runs the keyboard explorer on the page. submit also sends each form empty.",
   "pages": [
     {
       "page": "clean-form.html",
@@ -168,6 +168,61 @@
       "expect": [
         [
           "kb-no-indicator-forced-colors"
+        ]
+      ]
+    },
+    {
+      "page": "form-errors-unlinked.html",
+      "bug": "An error appears next to the field, but the field is not marked invalid or linked to it",
+      "expect": [
+        [
+          "sr-error-not-associated"
+        ]
+      ],
+      "submit": true
+    },
+    {
+      "page": "toggle-no-state.html",
+      "bug": "A favourite button changes colour but not its state",
+      "expect": [
+        [
+          "sr-state-not-updated"
+        ]
+      ]
+    },
+    {
+      "page": "spa-route.html",
+      "bug": "An app page change leaves focus on the link",
+      "expect": [
+        [
+          "sr-route-focus"
+        ]
+      ]
+    },
+    {
+      "page": "login-barriers.html",
+      "bug": "Pasting a password is blocked, and a sum must be solved to sign in",
+      "expect": [
+        [
+          "sr-paste-blocked"
+        ],
+        [
+          "sr-cognitive-test"
+        ]
+      ]
+    },
+    {
+      "page": "names-and-languages.html",
+      "bug": "A name in another script with no lang, Arabic text laid out left to right, and a name that is more than its label",
+      "expect": [
+        [
+          "sr-language-name"
+        ],
+        [
+          "sr-direction"
+        ],
+        [
+          "sr-voice-control-name"
         ]
       ]
     }

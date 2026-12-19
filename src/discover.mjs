@@ -8,6 +8,7 @@ import { activeFocus, ariaEvidence } from "./focus.mjs";
 import { captureStep } from "./capture.mjs";
 import { explore } from "./explorer.mjs";
 import { checkAriaSnapshot } from "./aria-snapshot.mjs";
+import { checkPdfs } from "./pdf-check.mjs";
 import { finishVideo, startVideo, videoSettings } from "./video.mjs";
 import { redactEvidence } from "./evidence.mjs";
 import { readJson, supportedUrl, writeJson } from "./files.mjs";
@@ -255,6 +256,9 @@ export async function scanState(browser, state, { url, target, source, browserNa
     }
     video?.phase("Checking the page's markup");
     const untested = await scanPage(page, run, source);
+    const pdfs = await checkPdfs(page).catch((error) => ({ findings: [], note: ` Linked PDFs could not be checked: ${error.message}` }));
+    for (const finding of pdfs.findings) await recordSpeech(page, run, source, { ...finding, frame: page.mainFrame() });
+    run.coverage += pdfs.note;
     video?.phase("Tabbing through the page");
     await trace(page, run, source, tabLimit);
     if (!state.actions.length) {
