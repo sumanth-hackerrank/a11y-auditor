@@ -29,8 +29,9 @@ export async function ariaTree(page) {
 
 // Compares the page with the saved tree. The first run saves it; update replaces it.
 export async function checkAriaSnapshot(page, file, { update = false } = {}) {
-  const now = await ariaTree(page);
-  const saved = await readFile(file, "utf8").then((text) => text.trim(), () => null);
+  // Git on Windows can check the file out with CRLF line endings, so both sides use LF.
+  const now = (await ariaTree(page)).replace(/\r\n/g, "\n");
+  const saved = await readFile(file, "utf8").then((text) => text.replace(/\r\n/g, "\n").trim(), () => null);
   if (saved === null || update) {
     await mkdir(dirname(file), { recursive: true });
     await writeFile(file, `${now}\n`);
