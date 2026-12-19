@@ -36,10 +36,12 @@ flowchart TD
 | Keyboard pass | Playwright key presses and screenshots | `src/keyboard.mjs` |
 | Menus, dialogs, forms | Playwright, with outgoing changes blocked | `src/interact.mjs` |
 | VoiceOver | macOS AppleScript | `src/screen-readers.mjs`, `src/reading-order.mjs` |
-| NVDA | Guidepup on Windows | `src/screen-readers.mjs` |
+| NVDA | Guidepup on Windows | `src/screen-readers.mjs`, `src/reading-order.mjs` |
+| Accuracy | W3C ARIA-AT human results, compared on macOS and Windows runners | `src/aria-at.mjs` |
 | Cookies and permissions | Playwright, with a simulated camera and microphone in Chromium | `src/consent.mjs` |
 | Screenshots | Playwright and a small PNG writer for the borders | `src/capture.mjs`, `src/png.mjs` |
 | Reports | HTML, `xlsx-populate` for Excel, `jszip` for ZIP | `src/reporting.mjs`, `src/violations.mjs`, `src/bundle.mjs` |
 | Test case drafts | AI SDK, optional. A person must review each draft | `src/plan.mjs`, `src/planner.mjs` |
+| AI checks | AI SDK, optional. Second opinions on announcements | `src/ai-recipes.mjs`, `src/ai-review.mjs` |
 
-Scripts decide the results. No AI judges a page while a test runs.
+Scripts decide the results. An AI review can be added to a saved report, but it never changes a result.

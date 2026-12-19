@@ -42,6 +42,8 @@ function inBrowser(item) {
 // Everything a sighted person sees in the part that was read, but that VoiceOver never announced.
 // `heard` holds the spoken text of each item with the number of its element.
 export function silentItems({ heard, whole, positions = true }) {
+  // A reader without positions never located an element, so the list may not exist yet.
+  window.__readElements ??= [];
   const squashText = (value) => (value ?? "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
   const clean = (value) => (value ?? "").replace(/\s+/g, " ").trim();
   const controls = "a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=tab],[role=menuitem],[role=combobox],[role=textbox],[role=slider]";
@@ -266,7 +268,7 @@ export async function readingFindings(page, items, end, { readerName = "VoiceOve
   const describe = (indexes) => page.evaluate((list) => {
     window.axe.teardown();
     window.axe.setup(document);
-    const elements = list.map((index) => window.__readElements[index]).filter((element) => element?.isConnected);
+    const elements = list.map((index) => window.__readElements?.[index]).filter((element) => element?.isConnected);
     const result = { targets: elements.map((element) => window.axe.utils.getSelector(element)), html: elements[0]?.cloneNode(false).outerHTML.slice(0, 1200) ?? "" };
     window.axe.teardown();
     return result;

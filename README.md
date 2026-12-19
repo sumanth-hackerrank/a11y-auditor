@@ -26,6 +26,7 @@ Open `results/suite/index.html`. For an example failure with a screenshot and an
 6. [Run in CI and troubleshoot](docs/06-ci-and-troubleshooting.md)
 7. [Discover additional violations on a site](docs/07-discovery.md)
 8. [Understand evidence and scope](docs/08-audit-evidence.md)
+9. [Measure accuracy and use the AI checks](docs/11-accuracy-and-ai.md)
 
 To test a whole site without writing test files, use the [automatic mode](docs/10-automatic-mode.md).
 

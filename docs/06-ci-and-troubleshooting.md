@@ -1,6 +1,6 @@
 # 6. Run in CI and troubleshoot
 
-The repository workflow is [Deque accessibility audit](../.github/workflows/deque-accessibility.yml). It runs browser verification on Linux, VoiceOver on macOS, and NVDA on Windows. All jobs upload available HTML, JSON, Excel, and screenshots as artifacts. Download the artifact and open the HTML locally. The workflows replay checked-in cases without model credentials.
+The repository workflow is [Deque accessibility audit](../.github/workflows/deque-accessibility.yml). It runs browser verification on Linux, and VoiceOver on macOS and NVDA on Windows, each with the deliberate failures, a read-through, and the sample suite. The [Screen reader accuracy](../.github/workflows/screen-reader-accuracy.yml) workflow compares both readers with human results, as in [step 11](11-accuracy-and-ai.md). All jobs upload available HTML, JSON, Excel, and screenshots as artifacts. Download the artifact and open the HTML locally. The workflows replay checked-in cases without model credentials.
 
 - **Speech probe failed**. Check the runner has a live desktop session and the screen reader can announce a normal focus change in Chromium. On macOS, verify VoiceOver AppleScript control and launcher automation permissions. On Windows, verify Guidepup installed NVDA in the user session the job uses.
 - **Guidepup cannot mount preferences on macOS**. Try the default AppleScript driver. The Guidepup profile driver needs access to the VoiceOver preferences directory.
