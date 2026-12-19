@@ -193,6 +193,5 @@ export async function createReader(platform, macDriver) {
     // Guidepup gives no screen position for an item, so a read-through can compare text but not layout.
     positions: false,
     cursorNext: () => reader.next({ capture: true }),
-    cursorPrevious: () => reader.previous({ capture: true }),
   };
 }

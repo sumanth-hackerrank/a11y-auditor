@@ -184,18 +184,22 @@ async function readPageByText(page, reader, { limit }) {
     }
   });
   await page.bringToFront();
-  await page.locator("#audit-reading-start").focus();
-  await delay(500);
-  // Guidepup records only the speech of its own commands, so the reader steps back and then onto the start marker.
+  // Guidepup records only the speech of its own commands. From an unfocused page, its Tab lands on the
+  // start marker, NVDA announces it, and the browse cursor follows focus there.
   const heard = async (pattern) => (await reader.spokenPhraseLog()).some((phrase) => pattern.test(phrase));
-  await reader.cursorPrevious?.();
   let started = false;
   const sample = [];
-  for (let attempt = 0; attempt < 4 && !started; attempt++) {
+  for (let attempt = 0; attempt < 3 && !started; attempt++) {
+    await page.evaluate(() => {
+      document.activeElement?.blur();
+      window.getSelection()?.removeAllRanges();
+    });
+    await delay(300);
     await reader.clearSpokenPhraseLog();
-    await reader.cursorNext();
-    const wait = Date.now() + 2000;
+    await reader.press(page, "Tab", true);
+    const wait = Date.now() + 2500;
     while (Date.now() < wait && !(started = await heard(/reading check starts/i))) await delay(100);
+    started &&= await page.evaluate(() => document.activeElement?.id === "audit-reading-start");
     sample.push(...maximalPhrases(await reader.spokenPhraseLog()));
   }
   if (!started) throw new Error(`The screen reader did not reach the start of the page. Keep the browser window in front and leave the keyboard alone. It said: ${JSON.stringify(sample.slice(0, 8).map((phrase) => phrase.slice(0, 80)))}.`);
