@@ -518,7 +518,10 @@ export async function probeInteractions(browser, { url, ready, submitForms, reco
         if (!landed) await report("sr-route-focus", trigger, `${names.get(index)} changed the page to ${new URL(page.url()).pathname} without loading a new page, but focus did not move to the new content and nothing was announced.`);
       }
       // A message such as a toast must reach a screen reader too: a live region, or focus moved to it.
-      if (!state && !revealed && page.url() === before) {
+      // Revealed content only rules this out when it is a panel with controls, not a toast.
+      const panelShown = revealed && await page.evaluate(() => (window.__opened ?? []).some((item) =>
+        item.matches("a,button,input,select,textarea,[role=menuitem],[role=option]") || item.querySelector("a,button,input,select,textarea,[role=menuitem],[role=option]")));
+      if (!state && !panelShown && page.url() === before) {
         const shown = await page.evaluateHandle(readMessage, trigger);
         const note = await shown.evaluate((found) => found && { text: found.text, announced: found.announced, focusMoved: found.focusMoved });
         if (note && !note.announced && !note.focusMoved) {

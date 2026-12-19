@@ -8,12 +8,16 @@ export function scoreOf(run) {
   const findings = (run.checks ?? []).filter((check) => check.rule && ["fail", "needs-review"].includes(check.result));
   return {
     at: run.finishedAt ?? new Date().toISOString(),
-    case: run.case, reader: run.screenReader ?? "browser-only", result: run.result,
+    case: run.case, role: run.role ?? null, reader: run.screenReader ?? "browser-only", result: run.result,
     passRate: judged.length ? judged.filter(({ result }) => result === "pass").length / judged.length : null,
     findings: findings.length,
     byCheckpoint: Object.fromEntries([...Map.groupBy(findings, (check) => check.checkpoint ?? "other")].map(([id, list]) => [id, list.length])),
   };
 }
+
+// Two suite cases can share a plan, so a journey is its plan, its role, and its reader.
+export const sameJourney = (entry) => `${entry.case}\u0000${entry.role ?? ""}\u0000${entry.reader}`;
+export const historyFor = (history, run) => history.filter((entry) => sameJourney(entry) === sameJourney({ case: run.case, role: run.role ?? null, reader: run.screenReader ?? "browser-only" }));
 
 export async function appendHistory(file, runs, { keep = 200 } = {}) {
   let history = [];
@@ -24,7 +28,7 @@ export async function appendHistory(file, runs, { keep = 200 } = {}) {
   }
   history.push(...runs.map(scoreOf));
   // Keep the newest entries for each journey and reader.
-  const groups = Map.groupBy(history, (entry) => `${entry.case}\u0000${entry.reader}`);
+  const groups = Map.groupBy(history, (entry) => sameJourney(entry));
   history = [...groups.values()].flatMap((list) => list.slice(-keep)).sort((a, b) => a.at.localeCompare(b.at));
   await mkdir(dirname(file), { recursive: true });
   await writeFile(file, `${JSON.stringify(history, null, 1)}\n`);

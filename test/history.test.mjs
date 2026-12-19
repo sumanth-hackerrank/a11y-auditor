@@ -16,7 +16,7 @@ const run = (passes, findings, at) => ({
 test("each run's scores are kept and drawn as a trend with its numbers in a table", async () => {
   const folder = await mkdtemp(join(tmpdir(), "history-"));
   try {
-    assert.deepEqual(scoreOf(run(1, 2, "2026-12-01T00:00:00Z")), { at: "2026-12-01T00:00:00Z", case: "List", reader: "nvda", result: "pass", passRate: 0.5, findings: 2, byCheckpoint: { "1.3.1.a": 2 } });
+    assert.deepEqual(scoreOf(run(1, 2, "2026-12-01T00:00:00Z")), { at: "2026-12-01T00:00:00Z", case: "List", role: null, reader: "nvda", result: "pass", passRate: 0.5, findings: 2, byCheckpoint: { "1.3.1.a": 2 } });
     await appendHistory(join(folder, "h.json"), [run(0, 5, "2026-12-01T00:00:00Z")]);
     const history = await appendHistory(join(folder, "h.json"), [run(2, 1, "2026-12-02T00:00:00Z")]);
     assert.equal(history.length, 2);
@@ -44,4 +44,14 @@ test("a step where one reader conveys the role and the other does not is reporte
   assert.deepEqual(findings[0].parts, ["role"]);
   assert.match(findings[0].summary, /NVDA did not convey the role/);
   assert.deepEqual(compareRuns({ checks: [check(["Shortlisted only check box"])] }, { checks: [check(["check box Shortlisted only"])] }), []);
+});
+
+test("two suite cases that share a plan keep separate trends", async () => {
+  const { historyFor } = await import("../src/history.mjs");
+  const history = [
+    { case: "Candidates", role: "interviewer", reader: "nvda", at: "1" },
+    { case: "Candidates", role: "candidate", reader: "nvda", at: "2" },
+    { case: "Candidates", role: "candidate", reader: "voiceover", at: "3" },
+  ];
+  assert.deepEqual(historyFor(history, { case: "Candidates", role: "candidate", screenReader: "nvda" }).map(({ at }) => at), ["2"]);
 });
