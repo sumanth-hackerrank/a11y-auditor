@@ -50,27 +50,35 @@ try {
   await silent.close();
 }
 
-const native = process.argv.includes("--native") && process.platform === "darwin";
-if (process.argv.includes("--native") && !native) console.log("Skipped the VoiceOver read-through, which needs macOS.");
+const native = process.argv.includes("--native") && ["darwin", "win32"].includes(process.platform);
+if (process.argv.includes("--native") && !native) console.log("Skipped the screen reader read-through, which needs macOS or Windows.");
 if (native) {
-  const reader = await createReader("darwin", "applescript");
+  const reader = await createReader(process.platform, "applescript");
+  const positions = reader.positions !== false;
   const browser = await chromium.launch({ headless: false });
   const step = (text, style = "") => `<div style="${style}">${text}</div>`;
   const pages = {
     faulty: ["Moisturise", "Exfoliate", "Cleanse"].map((text) => step(text, "float:right;width:33%")).join("") + '<p style="clear:both" aria-hidden="true">Ten minutes remaining</p><div aria-hidden="true"><button>Mute</button></div><button style="width:40px;height:24px"></button><p>The end</p>',
     corrected: `<div style="display:flex">${["Cleanse", "Exfoliate", "Moisturise"].map((text) => step(text, "width:33%")).join("")}</div><p>Ten minutes remaining</p><button>Mute</button><button>Inbox <span>3</span></button><p>The end</p>`,
   };
+  // VoiceOver gives positions, so it also finds the reversed row. NVDA gives text only, and the unnamed
+  // button, which it announces as just "button", counts as a control that was never announced by name.
+  const expected = positions
+    ? [["sr-reading-jump", 2], ["sr-control-not-read", 1], ["sr-read-without-name", 1], ["sr-text-not-read", 1]]
+    : [["sr-control-not-read", 1], ["sr-control-not-read", 1], ["sr-text-not-read", 1]];
   try {
     await reader.start();
     for (const [name, body] of Object.entries(pages)) {
       const page = await browser.newPage();
       await page.setContent(`<!doctype html><html lang="en"><title>Reading ${name}</title><main><h1>Skin care</h1>${body}</main></html>`);
       const { items, end } = await readPage(page, reader, { limit: 30 });
-      const { findings } = await readingFindings(page, items, end);
+      const { findings } = await readingFindings(page, items, end, { readerName: positions ? "VoiceOver" : "NVDA", positions });
       const heard = items.map(({ text }) => text).join(" | ");
+      console.log(`${reader.name} read the ${name} page: ${heard}`);
+      console.log(`  findings: ${JSON.stringify(findings.map(({ rule, count, summary }) => [rule, count, summary]))}`);
       assert.equal(end, "end-of-page", heard);
       assert.match(heard, name === "faulty" ? /Moisturise.*Exfoliate.*Cleanse.*The end/ : /Cleanse.*Exfoliate.*Moisturise.*Ten minutes remaining.*The end/);
-      assert.deepEqual(findings.map(({ rule, count }) => [rule, count]), name === "faulty" ? [["sr-reading-jump", 2], ["sr-control-not-read", 1], ["sr-read-without-name", 1], ["sr-text-not-read", 1]] : [], heard);
+      assert.deepEqual(findings.map(({ rule, count }) => [rule, count]), name === "faulty" ? expected : [], heard);
       await page.close();
     }
   } finally {
@@ -78,4 +86,4 @@ if (native) {
     await browser.close();
   }
 }
-console.log(`Verified reading order${native ? " with VoiceOver" : ""}.`);
+console.log(`Verified reading order${native ? ` with ${process.platform === "win32" ? "NVDA" : "VoiceOver"}` : ""}.`);

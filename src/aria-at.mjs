@@ -8,6 +8,9 @@ import { extname, join, normalize, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { containsPhrase } from "./checkpoints.mjs";
+import { maximalPhrases } from "./screen-readers.mjs";
+
+export { maximalPhrases };
 
 export const ariaAtEndpoint = "https://aria-at.w3.org/api/graphql";
 export const atIds = { nvda: "2", voiceover: "3" };
@@ -235,12 +238,6 @@ export function judgeAssertion(statement, speech) {
     heard = terms.every((term) => containsPhrase([speech], term));
   }
   return negative ? !heard : heard;
-}
-
-// Keeps the longest phrases. Readers can report both one batch and its parts.
-export function maximalPhrases(phrases) {
-  const unique = [...new Set(phrases.map((phrase) => phrase.trim()).filter(Boolean))];
-  return unique.filter((phrase) => !unique.some((other) => other !== phrase && other.includes(phrase)));
 }
 
 const ratio = (part, whole) => (whole ? part / whole : null);

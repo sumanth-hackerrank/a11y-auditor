@@ -179,7 +179,7 @@ async function renderRun({ run, source }, index) {
   const manual = coverage.filter(({ result }) => ["manual-required", "not-tested"].includes(result)).length;
   if (journey.length) contents.push({ anchor: `${prefix}-journey`, title: "Keyboard journey", count: journey.length });
   if (stops.length) contents.push({ anchor: `${prefix}-stops`, title: "Keyboard path", count: stops.length });
-  if (run.heard?.length) contents.push({ anchor: `${prefix}-heard`, title: "Order read by VoiceOver", count: run.heard.length });
+  if (run.heard?.length) contents.push({ anchor: `${prefix}-heard`, title: `Order read by ${run.screenReader === "nvda" ? "NVDA" : "VoiceOver"}`, count: run.heard.length });
   contents.push({ anchor: `${prefix}-coverage`, title: "Checkpoint coverage", count: coverage.length });
   const body = `<section class="run" id="${prefix}" aria-labelledby="${prefix}-title">
     <header class="run-head"><h2 id="${prefix}-title">${escape(run.case)}</h2> ${badge(run.result)}
@@ -190,7 +190,7 @@ async function renderRun({ run, source }, index) {
     ${html}
     ${journey.length ? `<section class="group" id="${prefix}-journey"><h3 tabindex="-1">Keyboard journey</h3><ol class="journey">${journeyHtml}</ol></section>` : ""}
     ${stops.length ? `<section class="group" id="${prefix}-stops"><h3 tabindex="-1">Keyboard path</h3><p class="quiet">Each Tab stop in order. These are recorded, not judged.</p><ol class="stops">${stopsHtml}</ol></section>` : ""}
-    ${run.heard?.length ? `<section class="group" id="${prefix}-heard"><h3 tabindex="-1">Order read by VoiceOver</h3><p class="quiet">Every item in the order it was spoken. Items marked Jump sit above or before the previous item on the page.</p><ol class="heard">${run.heard.map(({ text, jump }) => `<li>${jump ? `${badge("needs-review").replace(">Needs review<", ">Jump<")} ` : ""}${escape(text)}</li>`).join("")}</ol></section>` : ""}
+    ${run.heard?.length ? `<section class="group" id="${prefix}-heard"><h3 tabindex="-1">Order read by ${run.screenReader === "nvda" ? "NVDA" : "VoiceOver"}</h3><p class="quiet">Every item in the order it was spoken. Items marked Jump sit above or before the previous item on the page.</p><ol class="heard">${run.heard.map(({ text, jump }) => `<li>${jump ? `${badge("needs-review").replace(">Needs review<", ">Jump<")} ` : ""}${escape(text)}</li>`).join("")}</ol></section>` : ""}
     ${!findings.length && !navigation.length ? "<p>No steps were recorded.</p>" : ""}
     ${pending.length ? `<section class="group"><h3>Checks that did not run</h3>${pending.map((check) => renderCheck(check, titles)).join("")}</section>` : ""}
     <section class="group" id="${prefix}-coverage"><h3 tabindex="-1">Checkpoint coverage</h3>

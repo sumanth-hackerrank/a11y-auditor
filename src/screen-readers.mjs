@@ -52,6 +52,12 @@ export function splitBatches(entries) {
   });
 }
 
+// Keeps the longest phrases. Readers can report both one batch and its parts.
+export function maximalPhrases(phrases) {
+  const unique = [...new Set(phrases.map((phrase) => phrase.trim()).filter(Boolean))];
+  return unique.filter((phrase) => !unique.some((other) => other !== phrase && other.includes(phrase)));
+}
+
 // VoiceOver answers "missing value" for an item without a text or a position.
 export function parseCursor(raw) {
   const [text = "", bounds = "", phrase = "", app = ""] = raw.split("\u001f").map((part) => part.replace(/\bmissing value\b,?/g, "").replace(/^[\s,]+/, "").trim());
@@ -77,6 +83,7 @@ function appleScriptVoiceOver() {
   return {
     name: "voiceover",
     driver: "AppleScript",
+    positions: true,
     captureKind: "last-phrase samples",
     async start() {
       const wasRunning = (await runningVoiceOver()).size > 0;
@@ -183,5 +190,8 @@ export async function createReader(platform, macDriver) {
     },
     virtual: (command) => reader[command]({ capture: true }),
     press: (_page, key, capture) => reader.press(key, { capture }),
+    // Guidepup gives no screen position for an item, so a read-through can compare text but not layout.
+    positions: false,
+    cursorNext: () => reader.next({ capture: true }),
   };
 }

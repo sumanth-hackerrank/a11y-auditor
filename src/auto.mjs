@@ -82,7 +82,7 @@ async function main() {
   const { values } = parseArgs({ options: {
     url: { type: "string" }, output: { type: "string", default: "results/auto" }, approve: { type: "boolean" },
     "max-pages": { type: "string", default: "20" }, "per-section": { type: "string", default: "3" },
-    "look-only": { type: "boolean" }, "submit-empty-forms": { type: "boolean" }, voiceover: { type: "boolean" }, items: { type: "string", default: "200" },
+    "look-only": { type: "boolean" }, "submit-empty-forms": { type: "boolean" }, voiceover: { type: "boolean" }, nvda: { type: "boolean" }, items: { type: "string", default: "200" },
     role: { type: "string" }, "storage-state": { type: "string" }, "landing-ready": { type: "string" }, "test-site": { type: "string" },
     "private-evidence": { type: "boolean" }, "masked-evidence": { type: "boolean" }, "keep-cookies": { type: "boolean" }, "deny-permissions": { type: "boolean" },
   } });
@@ -97,6 +97,9 @@ async function main() {
   }
   if (!values.url) throw new Error("Pass --url, or --approve to accept the behavior that was last recorded.");
   if (values.voiceover && process.platform !== "darwin") throw new Error("--voiceover needs a Mac.");
+  if (values.nvda && process.platform !== "win32") throw new Error("--nvda needs Windows with NVDA installed.");
+  const listen = values.voiceover || values.nvda;
+  const readerName = values.nvda ? "NVDA" : "VoiceOver";
   const url = supportedUrl(values.url);
   const [limit, perSection, items] = [wholeNumber(values, "max-pages", 200), wholeNumber(values, "per-section", 50), wholeNumber(values, "items", 2000)];
   const session = values["storage-state"];
@@ -136,13 +139,13 @@ async function main() {
     await browser.close();
   }
 
-  // VoiceOver follows one window, so these run one at a time after everything else.
+  // A screen reader follows one window, so these run one at a time after everything else.
   const spoken = [];
-  if (values.voiceover) {
+  if (listen) {
     for (const [index, page] of found.pages.entries()) {
       const address = new URL(page.url);
       spoken[index] = await readThrough({ ...common, url: address, target: address.origin + address.pathname, source: join(folder, `spoken-${index + 1}.json`), limit: items });
-      spoken[index].case = `${runs[index].case} read by VoiceOver`;
+      spoken[index].case = `${runs[index].case} read by ${readerName}`;
       console.log(`${spoken[index].case}: ${spoken[index].result}`);
     }
   }
@@ -165,7 +168,7 @@ async function main() {
       name: run.case, title: restricted ? "" : found.pages[index].title, result: run.result,
       failed: findings.filter(({ result }) => result === "fail").length, review: findings.filter(({ result }) => result === "needs-review").length,
       ...(before ? { added: keys.filter((item) => !before.has(item)).length, gone: [...before].filter((item) => !keys.includes(item)).length } : {}),
-      behavior: accepted && usable ? [...describeChange("Tab order", accepted.tabStops, tabStops), ...describeChange("What VoiceOver says", accepted.heard, heard)] : [],
+      behavior: accepted && usable ? [...describeChange("Tab order", accepted.tabStops, tabStops), ...describeChange(`What ${readerName} says`, accepted.heard, heard)] : [],
     };
   });
   mergeRepeated(runs);
@@ -179,7 +182,7 @@ async function main() {
   const notes = [
     "A problem that repeats on several pages, or after several buttons, is listed once.",
     ...(interact ? ["Menus, tabs, and dialogs were opened and scanned. Controls with names such as Delete, Send, or End were not pressed."] : ["Nothing was pressed, so hidden content is untested."]),
-    ...(values.voiceover ? [] : ["VoiceOver was not used. Add --voiceover to hear each page read."]),
+    ...(listen ? [] : ["No screen reader was used. Add --voiceover on a Mac or --nvda on Windows to hear each page read."]),
     ...(approved ? [] : ["No behavior has been approved yet. Check the Tab order and announcements once, then run with --approve."]),
     "No finding does not mean that a page passes. The checkpoint coverage of each page lists what still needs a person.",
   ];
