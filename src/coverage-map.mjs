@@ -38,8 +38,8 @@ export const criteria = [
   ["1.4.12", "Text Spacing", "AA", "partial", "Inline styles that block text spacing are found.", ["avoid-inline-spacing"]],
   ["1.4.13", "Content on Hover or Focus", "AA", "partial", "Content shown only on hover, and Escape that does not close it, are found."],
   ["2.1.1", "Keyboard", "A", "partial", "Tab through the page, controls with no keyboard handler, the keyboard explorer, and every scripted journey."],
-  ["2.1.2", "No Keyboard Trap", "A", "full", "Tab, Shift+Tab, and Escape are tried to leave each component; planted traps on the practice site prove it."],
-  ["2.1.4", "Character Key Shortcuts", "A", "full", "Single keys pressed on the page; anything they trigger is found."],
+  ["2.1.2", "No Keyboard Trap", "A", "partial", "Tab, Shift+Tab, and Escape are tried to leave each component; planted traps on the practice site prove it."],
+  ["2.1.4", "Character Key Shortcuts", "A", "partial", "Single keys pressed on the page; anything they trigger is found."],
   ["2.2.1", "Timing Adjustable", "A", "partial", "Automatic refresh is found; other time limits need a person.", ["meta-refresh"]],
   ["2.2.2", "Pause, Stop, Hide", "A", "partial", "Blinking and scrolling elements are found; animations need a person.", ["blink", "marquee"]],
   ["2.3.1", "Three Flashes or Below Threshold", "A", "judgment", "Needs a person or a flash analysis tool."],
@@ -50,7 +50,7 @@ export const criteria = [
   ["2.4.5", "Multiple Ways", "AA", "judgment", "Needs a person to look at the whole site."],
   ["2.4.6", "Headings and Labels", "AA", "judgment", "Whether headings and labels describe their content is judged."],
   ["2.4.7", "Focus Visible", "AA", "full", "Each Tab stop is captured with and without focus, also in forced colors."],
-  ["2.4.11", "Focus Not Obscured (Minimum)", "AA", "full", "Focus covered by fixed content or left out of view is found."],
+  ["2.4.11", "Focus Not Obscured (Minimum)", "AA", "partial", "Focus covered by fixed content or left out of view is found."],
   ["2.5.1", "Pointer Gestures", "A", "judgment", "Needs a person."],
   ["2.5.2", "Pointer Cancellation", "A", "judgment", "Needs a person."],
   ["2.5.3", "Label in Name", "A", "full", "The visible label must be in the accessible name; exact-match advice for Voice Control too."],
@@ -79,7 +79,7 @@ export const aiChecks = { "1.1.1": ["image"], "2.4.4": ["link"], "2.4.6": ["head
 
 const criterionOf = (checkpoint) => String(checkpoint).replace(/\.[a-z]$/, "");
 
-export function coverageMap({ agreement = {}, status = {} } = {}) {
+export function coverageMap({ agreement = {}, automatedAt = 0.95 } = {}) {
   const rules = Object.entries(speechRules).filter(([, rule]) => !rule.ai);
   return criteria.map(([id, title, level, coverage, how, axe = []]) => ({
     id, title, level, coverage, how,
@@ -88,17 +88,16 @@ export function coverageMap({ agreement = {}, status = {} } = {}) {
     ai: (aiChecks[id] ?? []).map((kind) => ({
       kind, rule: judgmentKinds[kind].rule,
       agreement: agreement[kind]?.agreement ?? null, cases: agreement[kind]?.cases ?? 0,
-      status: status[kind] === "automated" ? "automated" : "AI-assisted, needs review",
+      // Worked out from the measured numbers, never read from a stored label.
+      status: agreement[kind]?.agreement >= automatedAt && agreement[kind]?.cases >= 8 ? "automated" : "AI-assisted, needs review",
     })),
   }));
 }
 
 export async function loadAgreement() {
-  try {
-    return JSON.parse(await readFile(fileURLToPath(new URL("../ai-agreement.json", import.meta.url)), "utf8"));
-  } catch {
-    return {};
-  }
+  const read = (name) => readFile(fileURLToPath(new URL(`../${name}`, import.meta.url)), "utf8").then(JSON.parse, () => ({}));
+  const [stored, thresholds] = await Promise.all([read("ai-agreement.json"), read("judgment-thresholds.json")]);
+  return { agreement: stored.agreement ?? {}, automatedAt: thresholds.automatedAt ?? 0.95 };
 }
 
 const names = { full: "Fully automated", partial: "Partly automated", judgment: "Needs judgment" };

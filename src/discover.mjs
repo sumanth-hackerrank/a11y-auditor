@@ -305,19 +305,20 @@ export async function scanState(browser, state, { url, target, source, browserNa
       video?.phase("AI checks: alt text, link purpose, headings, labels");
       const items = await judgmentItems(page).catch(() => []);
       const text = items.filter((item) => item.kind !== "image");
-      const pictures = items.filter((item) => item.kind === "image");
+      // A text model cannot see a picture, so alt text is only judged when a vision model is set.
+      const pictures = aiJudgment.vision ? items.filter((item) => item.kind === "image") : [];
       const folder = source.replace(/\.json$/i, "-ai");
-      const answers = [
-        ...(await judge(text, aiJudgment.text, { page })).results,
-        ...(await judge(pictures, aiJudgment.vision ?? aiJudgment.text, { page, folder })).results,
-      ];
       const { agreement = {} } = await loadAgreement();
-      for (const finding of judgmentFindings(answers, { model: (pictures.length && aiJudgment.vision ? aiJudgment.vision : aiJudgment.text).label, agreement })) {
+      const findings = [
+        ...judgmentFindings((await judge(text, aiJudgment.text, { page })).results, { model: aiJudgment.text.label, agreement }),
+        ...judgmentFindings((await judge(pictures, aiJudgment.vision, { page, folder })).results, { model: aiJudgment.vision?.label, agreement }),
+      ];
+      for (const finding of findings) {
         await recordSpeech(page, run, source, { ...finding, frame: page.mainFrame() });
         const check = run.checks.at(-1);
         check.ai = finding.ai;
       }
-      run.coverage += ` AI checks judged ${items.length} images, links, headings, and labels; their findings are advisory.`;
+      run.coverage += ` AI checks judged ${text.length + pictures.length} images, links, headings, and labels; their findings are advisory.${aiJudgment.vision ? "" : " Alt text was not judged, because no vision model is set (A11Y_VISION_MODEL)."}`;
     }
     if (presses && !state.actions.length) {
       video?.phase("Keyboard explorer (in a separate window, not in this video)");

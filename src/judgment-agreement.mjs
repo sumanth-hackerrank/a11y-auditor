@@ -22,8 +22,10 @@ export const actJudgment = { qt1vmo: "image", "5effbb": "link", b49b2e: "heading
 
 export function pageVerdict(results, kind, minConfidence = 0.6) {
   const mine = results.filter(({ item }) => item.kind === kind);
-  if (!mine.length || mine.some(({ verdict }) => !verdict || verdict.descriptive === null)) return null;
-  return mine.some(({ verdict }) => verdict.descriptive === false && verdict.confidence >= minConfidence) ? "failed" : "passed";
+  if (!mine.length) return null;
+  // A page fails when any item confidently fails; it is unknown only when nothing fails and some are unsure.
+  if (mine.some(({ verdict }) => verdict?.descriptive === false && verdict.confidence >= minConfidence)) return "failed";
+  return mine.some(({ verdict }) => !verdict || verdict.descriptive === null) ? null : "passed";
 }
 
 export function agreementByKind(cases) {
@@ -53,7 +55,8 @@ async function main() {
   const env = { ...process.env, ...(values.provider && { A11Y_AI_PROVIDER: values.provider }), ...(values.model && { A11Y_AI_MODEL: values.model }) };
   const text = await resolveAi(env, { autoByDefault: true });
   if (!text.model) throw new Error(`No AI model is available: ${text.reason}`);
-  const vision = values["vision-model"] ? await resolveAi({ ...env, A11Y_AI_MODEL: values["vision-model"] }, { autoByDefault: true }) : text;
+  // A text model cannot see pictures, so image cases are measured only with a vision model.
+  const vision = values["vision-model"] ? await resolveAi({ ...env, A11Y_AI_MODEL: values["vision-model"] }, { autoByDefault: true }) : null;
   const thresholds = JSON.parse(await readFile(fileURLToPath(new URL("../judgment-thresholds.json", import.meta.url)), "utf8"));
   const output = resolve(values.output);
   await mkdir(output, { recursive: true });
@@ -62,12 +65,12 @@ async function main() {
   const own = fileURLToPath(new URL("../fixtures/judgment/", import.meta.url));
   const manifest = JSON.parse(await readFile(join(own, "manifest.json"), "utf8"));
   const ownServer = await serveFolder(own);
-  for (const entry of manifest.pages) pages.push({ source: "practice", name: entry.page, kind: entry.kind, expected: entry.expected, url: new URL(entry.page, ownServer.url).href });
+  for (const entry of manifest.pages.filter((page) => vision || page.kind !== "image")) pages.push({ source: "practice", name: entry.page, kind: entry.kind, expected: entry.expected, url: new URL(entry.page, ownServer.url).href });
   let actServer = null;
   if (values.act) {
     actServer = await serveAct(values.act);
     const { testcases } = JSON.parse(await readFile(join(values.act, "testcases.json"), "utf8"));
-    for (const testcase of testcases.filter((item) => actJudgment[item.ruleId] && item.expected !== "inapplicable" && item.approved !== false)) {
+    for (const testcase of testcases.filter((item) => actJudgment[item.ruleId] && (vision || actJudgment[item.ruleId] !== "image") && item.expected !== "inapplicable" && item.approved !== false)) {
       pages.push({ source: `ACT ${testcase.ruleId}`, name: testcase.testcaseTitle, kind: actJudgment[testcase.ruleId], expected: testcase.expected, url: new URL(testcase.relativePath, actServer.url).href });
     }
   }
@@ -105,8 +108,8 @@ async function main() {
 
   const agreement = agreementByKind(cases);
   const status = automationStatus(agreement, thresholds.automatedAt);
-  const models = { text: text.label, vision: vision.label };
-  const lines = ["## AI judgment checks against expert verdicts", "", `Models: ${models.text} for text, ${models.vision} for images. A check counts as automated at ${Math.round(thresholds.automatedAt * 100)}% agreement or more, on at least 8 cases.`, "",
+  const models = { text: text.label, vision: vision?.label ?? null };
+  const lines = ["## AI judgment checks against expert verdicts", "", `Models: ${models.text} for text, ${models.vision ? `${models.vision} for images` : "no vision model, so images were not measured"}. A check counts as automated at ${Math.round(thresholds.automatedAt * 100)}% agreement or more, on at least 8 cases.`, "",
     "| Check | Cases | Agreed | Missed failures | False alarms | No answer | Status |", "|---|---|---|---|---|---|---|",
     ...Object.entries(agreement).map(([kind, score]) => `| ${kind} | ${score.cases} | ${Math.round(score.agreement * 100)}% | ${score.missed} | ${score.falseAlarms} | ${score.unsure} | ${status[kind] === "automated" ? "automated" : "AI-assisted, needs review"} |`)];
   const markdown = lines.join("\n");

@@ -15,7 +15,10 @@ test("the coverage map lists all 55 WCAG 2.2 A and AA criteria once, and every r
     assert.ok(ids.has(rule.checkpoint.replace(/\.[a-z]$/, "")), `${name} maps to ${rule.checkpoint}, which is not on the map`);
   }
   // A fully automated criterion must have a rule or an axe-core rule behind it.
-  for (const entry of coverageMap()) if (entry.coverage === "full") assert.ok(entry.rules.length + entry.axe.length > 0, `${entry.id} has no rule`);
+  // ...and that rule must be able to fail on its own: a rule that only asks for review leaves the decision to a person.
+  for (const entry of coverageMap()) if (entry.coverage === "full") {
+    assert.ok(entry.axe.length > 0 || entry.rules.some((name) => !["needs-review", "advisory"].includes(speechRules[name].result ?? "fail")), `${entry.id} is marked full, but no rule behind it can fail on its own`);
+  }
   for (const kinds of Object.values(aiChecks)) for (const kind of kinds) assert.ok(judgmentKinds[kind]);
 });
 
@@ -30,7 +33,7 @@ test("an AI check counts as automated only at the measured bar, and its status s
   assert.equal(agreement.label.falseAlarms, 2);
   const status = automationStatus(agreement, 0.95);
   assert.deepEqual(status, { heading: "automated", label: "ai-assisted" });
-  const map = coverageMap({ agreement, status });
+  const map = coverageMap({ agreement, automatedAt: 0.95 });
   assert.deepEqual(map.find((entry) => entry.id === "2.4.6").ai.map(({ kind, status: shown }) => [kind, shown]), [["heading", "automated"], ["label", "AI-assisted, needs review"]]);
   assert.match(coverageMarkdown(map), /ai-heading-descriptive: 95% of 20 cases, automated/);
 });
@@ -40,6 +43,7 @@ test("a page fails when the model is sure an item fails, and no answer is no ver
   assert.equal(pageVerdict([item("link", true), item("link", false)], "link"), "failed");
   assert.equal(pageVerdict([item("link", true), item("link", false, 0.3)], "link"), "passed");
   assert.equal(pageVerdict([item("link", true), item("link")], "link"), null);
+  assert.equal(pageVerdict([item("link", false), item("link")], "link"), "failed", "one sure failure decides even when another item has no answer");
   assert.equal(pageVerdict([item("heading", true)], "link"), null);
   const findings = judgmentFindings([item("image", false, 0.8), item("image", false, 0.4), item("image", true)], { model: "m", agreement: { image: { agreement: 0.9, cases: 10 } } });
   assert.equal(findings.length, 1);

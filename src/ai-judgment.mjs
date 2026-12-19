@@ -70,11 +70,12 @@ function collect(kinds) {
       }
     }
     if (kinds.includes("link")) {
-      for (const element of document.querySelectorAll("a[href],[role=link],button,[role=button],input[type=submit],input[type=button]")) {
+      // 2.4.4 Link Purpose is about links; buttons are names of controls (4.1.2, 2.4.6).
+      for (const element of document.querySelectorAll("a[href],[role=link]")) {
         if (!shown(element) || element.closest("[aria-hidden=true]")) continue;
         const text = name(element);
         if (!text) continue;
-        items.push({ kind: "link", name: text, role: element.matches("a,[role=link]") ? "link" : "button", href: element.getAttribute("href") ?? "", context: around(element), heading: headingAbove(element), target: selector(element) });
+        items.push({ kind: "link", name: text, href: element.getAttribute("href") ?? "", context: around(element), heading: headingAbove(element), target: selector(element) });
       }
     }
     if (kinds.includes("heading")) {

@@ -105,7 +105,7 @@ Environment variables, all optional:
 | `GROQ_API_KEY` | none | Groq free tier key |
 | `AI_GATEWAY_API_KEY` | none | Vercel AI Gateway key, with `A11Y_AI_MODEL` set to a gateway model ID |
 | `A11Y_PLAN_MODEL`, `A11Y_JUDGE_MODEL` | none | older names for the model, still read |
-| `A11Y_VISION_MODEL` | none | the vision model for AI judgment checks on images, such as `qwen2.5vl:3b` |
+| `A11Y_VISION_MODEL` | none | the vision model for AI judgment checks on images, such as `qwen2.5vl:3b`; without one, alt text is not judged, because a text model cannot see the picture |
 | `A11Y_VERAPDF` | `verapdf` | path to the veraPDF command, for checking linked PDFs |
 | `A11Y_VIDEO` | `off` | video of each run: `off`, `failures` (keep it only when the run did not pass), or `all`; `--video` on `audit` and `suite` does the same |
 | `A11Y_VIDEO_SIZE` | `medium` | `small` (640x360), `medium` (960x540), `large` (1280x720), or `WIDTHxHEIGHT` up to 1920x1080; `--video-size` does the same |

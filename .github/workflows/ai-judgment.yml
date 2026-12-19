@@ -30,7 +30,8 @@ jobs:
     env:
       A11Y_AI_PROVIDER: ${{ vars.A11Y_AI_PROVIDER || 'ollama' }}
       A11Y_AI_MODEL: ${{ vars.A11Y_AI_MODEL || 'qwen2.5:7b' }}
-      A11Y_VISION_MODEL: ${{ vars.A11Y_VISION_MODEL || 'qwen2.5vl:3b' }}
+      # The default vision model runs in Ollama; with another provider, set A11Y_VISION_MODEL to one of its models.
+      A11Y_VISION_MODEL: ${{ vars.A11Y_VISION_MODEL || ((vars.A11Y_AI_PROVIDER || 'ollama') == 'ollama' && 'qwen2.5vl:3b') || '' }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
     steps:
@@ -58,8 +59,8 @@ jobs:
           (OLLAMA_CONTEXT_LENGTH=8192 ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &)
           for attempt in $(seq 1 30); do curl -sf http://127.0.0.1:11434/api/version && break; sleep 2; done
           ollama pull "$A11Y_AI_MODEL"
-          ollama pull "$A11Y_VISION_MODEL"
-      - run: node src/judgment-agreement.mjs --act act-rules/content-assets/wcag-act-rules --vision-model "$A11Y_VISION_MODEL" --gate ai-agreement.json --output results/judgment
+          if [ -n "$A11Y_VISION_MODEL" ]; then ollama pull "$A11Y_VISION_MODEL"; fi
+      - run: node src/judgment-agreement.mjs --act act-rules/content-assets/wcag-act-rules ${A11Y_VISION_MODEL:+--vision-model "$A11Y_VISION_MODEL"} --gate ai-agreement.json --output results/judgment
       - uses: actions/upload-artifact@v4
         if: always()
         with:
