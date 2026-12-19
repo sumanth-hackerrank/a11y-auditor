@@ -431,9 +431,21 @@ export async function runScenario(page, reader, address, scenario, timing = {}) 
 // System Events, so VoiceOver hears what a person's key press would cause.
 export async function runSafariScenario(safari, reader, address, scenario, timing = {}) {
   await safari.open(address);
-  await safari.evaluate("document.querySelector('.button-run-test-setup')?.click(); 'ok'");
-  await delay(timing.settleMs ?? 600);
   await safari.front();
+  // A real click on the setup button runs the setup and puts keyboard focus in the page.
+  const clicked = await safari.click(".button-run-test-setup").catch(() => false);
+  await delay(300);
+  const state = async () => JSON.parse(await safari.evaluate("JSON.stringify({ focused: document.hasFocus(), setupDone: !document.querySelector('.button-run-test-setup') || document.querySelector('.button-run-test-setup').disabled })"));
+  let { focused, setupDone } = await state();
+  if (!setupDone) await safari.evaluate("document.querySelector('.button-run-test-setup')?.click(); 'ok'");
+  if (!focused && !clicked) {
+    // Pages without setup still need focus in the page. A click on the main heading changes nothing else.
+    await safari.click("h1, h2, h3, main, body").catch(() => false);
+    await delay(200);
+    ({ focused } = await state());
+  }
+  if (!focused) throw new Error("Safari kept keyboard focus outside the page, so the key would not reach it.");
+  await delay(timing.settleMs ?? 600);
   await reader.clearSpokenPhraseLog();
   await safari.press(scenario.key);
   return listen(reader, timing);
@@ -530,7 +542,9 @@ async function main() {
         await safari.start();
         browserName = `Safari ${safari.version}`;
         await verifySafariCapture(safari, reader, server.url);
-        await runAll((address, scenario) => runSafariScenario(safari, reader, address, scenario, timing));
+        // VoiceOver in Safari speaks a group or table name as a separate, later phrase, so it waits longer for quiet.
+        const safariTiming = { ...timing, quietMs: Math.max(timing.quietMs, 1800), maxMs: Math.max(timing.maxMs, 8000) };
+        await runAll((address, scenario) => runSafariScenario(safari, reader, address, scenario, safariTiming));
       } finally {
         await safari.close();
         await reader.stop().catch((error) => console.error(error.message));
