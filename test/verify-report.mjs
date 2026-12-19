@@ -43,7 +43,7 @@ try {
   const everything = await visible();
   await page.getByRole("button", { name: /^Failed/ }).click();
   assert.equal(await visible(), 1);
-  assert.equal(await page.getByRole("status").innerText(), `Showing 1 of ${everything}`);
+  assert.equal(await page.locator("#shown").innerText(), `Showing 1 of ${everything}`);
   assert.equal(await page.getByRole("button", { name: /^Failed/ }).getAttribute("aria-pressed"), "true");
   await page.getByRole("button", { name: /^All results/ }).click();
   await page.getByLabel("Search results").fill("no such text");

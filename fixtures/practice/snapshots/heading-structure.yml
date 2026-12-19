@@ -1,0 +1,7 @@
+- main:
+  - heading "Jobs" [level=2]
+  - heading "Open roles" [level=4]
+  - paragraph:
+    - link "See roles":
+      - /url: /roles
+  - heading [level=3]

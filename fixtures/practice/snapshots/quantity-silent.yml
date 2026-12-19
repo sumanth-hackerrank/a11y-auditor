@@ -1,0 +1,5 @@
+- main:
+  - heading "Notebook, A5" [level=1]
+  - paragraph: "Quantity: 1"
+  - paragraph:
+    - button "Increase quantity"

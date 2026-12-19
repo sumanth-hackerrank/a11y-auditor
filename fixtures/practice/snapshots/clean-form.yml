@@ -1,0 +1,30 @@
+- banner:
+  - link "Skip to content":
+    - /url: "#main"
+  - navigation "Main":
+    - link "Home":
+      - /url: /
+    - link "Jobs":
+      - /url: /jobs
+- main:
+  - heading "Apply for a job" [level=1]
+  - group "Contact":
+    - text: Contact
+    - paragraph:
+      - text: Full name
+      - textbox "Full name"
+    - paragraph:
+      - text: Email
+      - textbox "Email"
+  - paragraph:
+    - button "Send application"
+  - heading "Other roles" [level=2]
+  - list:
+    - listitem:
+      - link "Tester role details":
+        - /url: /jobs/1
+    - listitem:
+      - link "Designer role details":
+        - /url: /jobs/2
+- contentinfo:
+  - paragraph: Practice site

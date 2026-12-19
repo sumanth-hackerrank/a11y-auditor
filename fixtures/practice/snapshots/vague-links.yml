@@ -1,0 +1,20 @@
+- main:
+  - heading "News" [level=1]
+  - article:
+    - heading "Office opens" [level=2]
+    - paragraph:
+      - text: Summary.
+      - link "Read more":
+        - /url: /news/1
+  - article:
+    - heading "New team" [level=2]
+    - paragraph:
+      - text: Summary.
+      - link "Read more":
+        - /url: /news/2
+  - article:
+    - heading "Award" [level=2]
+    - paragraph:
+      - text: Summary.
+      - link "Click here":
+        - /url: /news/3

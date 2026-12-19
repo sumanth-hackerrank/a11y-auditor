@@ -1,0 +1,6 @@
+- main:
+  - heading "Flights" [level=1]
+  - paragraph:
+    - button "Filters"
+  - heading "Results" [level=2]
+  - paragraph: Three flights match.

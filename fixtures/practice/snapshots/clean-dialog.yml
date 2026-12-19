@@ -1,0 +1,5 @@
+- main:
+  - heading "Settings" [level=1]
+  - paragraph:
+    - button "Edit profile"
+  - status
