@@ -366,6 +366,9 @@ async function main() {
   if (values["save-reports"]) await writeFile(values["save-reports"], JSON.stringify(reports));
   const human = humanResults(reports);
   const plans = (await loadPlans(values["aria-at"], at)).filter(({ directory }) => !wanted || wanted.some((plan) => directory.endsWith(plan)));
+  const commandsSeen = new Set(reports.flatMap((report) => (report.finalizedTestResults ?? []).flatMap((result) => (result.scenarioResults ?? []).map((item) => (item.scenario?.commands ?? []).map((command) => command.text).join(" + ")))));
+  console.log(`ARIA-AT has ${reports.length} final ${at} reports with ${human.size} Tab or Shift+Tab results. Commands seen include: ${[...commandsSeen].slice(0, 12).join(" | ")}.`);
+  console.log(`Local plans: ${plans.length}. Examples: ${plans.slice(0, 2).flatMap(({ directory, scenarios }) => scenarios.slice(0, 2).map((item) => scenarioKey(directory, item))).join(" ; ")}. Human examples: ${[...human.keys()].slice(0, 4).join(" ; ")}.`);
   const queue = plans.flatMap(({ directory, scenarios }) => scenarios.map((scenario) => ({ directory, ...scenario, human: human.get(scenarioKey(directory, scenario)) ?? null })))
     .filter((scenario) => scenario.human).slice(0, limit);
   if (!queue.length) throw new Error(`No ARIA-AT scenario has both a local test page and a final ${at} result.`);
