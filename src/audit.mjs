@@ -586,6 +586,7 @@ export async function runAudit(values, sharedSession) {
   report.coverage = `Required checkpoint scope: ${report.required.join(", ")}. This result covers the authored journey.`;
 
   report.finishedAt = new Date().toISOString();
+  if (values["redact-screenshots"]) report.screenshotsRedacted = true;
   const evidence = redactEvidence(report, report.evidenceMode === "restricted");
   await writeJson(reportPath, evidence);
   const entries = [{ run: evidence, source: reportPath }];
