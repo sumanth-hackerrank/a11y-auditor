@@ -24,8 +24,6 @@ async function browserBundle() {
   return bundle;
 }
 
-const keyName = (key) => ({ Space: "Space", " ": "Space" }[key] ?? key);
-
 export function virtualReader() {
   let page = null;
   async function attach(target) {
@@ -56,9 +54,25 @@ export function virtualReader() {
     async spokenPhraseLog() {
       return (await run(() => (window.__guidepupVirtualStarted ? window.__guidepupVirtual.virtual.spokenPhraseLog() : [])).catch(() => [])) ?? [];
     },
+    // The key goes to the browser itself, so native controls do what a real key does (a checkbox toggles,
+    // a link follows); the virtual reader follows the focus change. When focus stays put, the reader reads
+    // the item again, as a real reader announces the new state of the control in focus.
     async press(target, key) {
       await attach(target);
-      await target.evaluate((name) => window.__guidepupVirtual.virtual.press(name), keyName(key));
+      const marker = await target.evaluate(() => {
+        window.__virtualFocusMark = document.activeElement;
+        return true;
+      });
+      await target.keyboard.press(key);
+      await target.waitForTimeout(120);
+      const stayed = marker && await target.evaluate(() => document.activeElement === window.__virtualFocusMark && document.activeElement !== document.body);
+      if (stayed && !["Tab", "Shift+Tab"].includes(key)) {
+        await target.evaluate(async () => {
+          const reader = window.__guidepupVirtual.virtual;
+          await reader.previous();
+          await reader.next();
+        }).catch(() => {});
+      }
     },
     virtual: async (command) => run((name) => window.__guidepupVirtual.virtual[name](), command),
     positions: false,
