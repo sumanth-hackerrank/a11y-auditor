@@ -489,20 +489,32 @@ function collect() {
   }
 
   // Signing in: a password manager or pasting must work, and a puzzle needs another way (WCAG 3.3.8).
-  const signIn = all("input").filter((element) => exposed(element) && onScreen(element) && (element.type === "password"
+  const textLike = /^(?:text|email|tel|password|number|search)$/;
+  const signIn = all("input").filter((element) => exposed(element) && onScreen(element) && textLike.test(element.type) && (element.type === "password"
     || /\b(?:user(?:name)?|login|e-?mail|one-time|otp|passcode|verification code)\b/i.test(`${element.name} ${element.id} ${element.autocomplete} ${element.labels?.[0]?.textContent ?? ""}`)));
   for (const element of signIn) {
-    const paste = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: new DataTransfer() });
+    // A one-time-code field may cancel the paste and spread the digits over its boxes itself, which is fine.
+    // Blocked means the paste was cancelled and no field in the form took the pasted text.
+    const data = new DataTransfer();
+    data.setData("text/plain", "246810");
+    const fields = element.form ? [...element.form.elements].filter((field) => "value" in field) : [element];
+    const values = fields.map((field) => field.value);
+    const paste = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data });
     element.dispatchEvent(paste);
-    if (paste.defaultPrevented) emit("sr-paste-blocked", element, `Pasting into ${quote(nameOf(element) || element.type)} is blocked, so a password manager or a copied code cannot be used.`);
+    const took = fields.some((field, index) => field.value !== values[index]);
+    fields.forEach((field, index) => { if (field.value !== values[index]) field.value = values[index]; });
+    if (paste.defaultPrevented && !took) emit("sr-paste-blocked", element, `Pasting into ${quote(nameOf(element) || element.type)} is blocked, so a password manager or a copied code cannot be used.`);
     const expected = element.type === "password" ? /(?:current|new)-password/ : /\b(?:username|email|one-time-code|webauthn)\b/;
     if (element.form && !expected.test(element.getAttribute("autocomplete") ?? "")) {
       emit("sr-autocomplete-missing", element, `${quote(nameOf(element) || element.type)} has autocomplete=${quote(element.getAttribute("autocomplete") ?? "none")}, so browsers and password managers may not fill it.`);
     }
   }
-  const puzzle = all("label,legend,p,span,div").find((element) => onScreen(element) && element.children.length < 4
+  // Only a question that labels a field in a form is a test to continue, not any sentence on the page.
+  const puzzle = all("label,legend").find((element) => onScreen(element) && element.closest("form")
+    && element.closest("form").querySelector("input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button])")
     && /\b(?:what is|how much is|solve|type the (?:characters|letters|text|word))\b[^?]{0,40}(?:\d+\s*[-+x×*]\s*\d+|shown|below|above|image|picture)/i.test(clean(element.textContent)));
-  if (puzzle && !all("button,a[href]").some((element) => /\b(?:audio|listen|another way|email me a code|send (?:me )?a code|passkey|help)\b/i.test(clean(element.textContent) + (element.getAttribute("aria-label") ?? "")))) {
+  const otherWay = (element) => onScreen(element) && /\b(?:audio|listen|another way|email me a code|send (?:me )?a code|passkey)\b/i.test(clean(element.textContent) + (element.getAttribute("aria-label") ?? ""));
+  if (puzzle && ![...puzzle.closest("form").querySelectorAll("button,a[href],input[type=submit],input[type=button]")].some(otherWay)) {
     emit("sr-cognitive-test", puzzle, `${quote(clean(puzzle.textContent))} asks people to solve a puzzle or copy text to continue, with no other way offered.`);
   }
 
