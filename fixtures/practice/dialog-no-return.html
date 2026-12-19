@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Practice: dialog loses focus</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;margin:0;color:#111;background:#fff}main,header,footer{padding:1rem 2rem}a{color:#0645ad}button,input{font:inherit}:focus-visible{outline:3px solid #0645ad;outline-offset:2px}</style>
+</head>
+<body>
+<main><h1>Account</h1><p><button id="open" type="button">Change password</button></p>
+<div id="d" role="dialog" aria-modal="true" aria-labelledby="dt" hidden><h2 id="dt">Change password</h2><p><label for="p">New password</label> <input id="p" type="password"></p><p><button id="close" type="button">Close</button></p></div></main>
+<script>const d=document.getElementById("d");document.getElementById("open").onclick=()=>{d.hidden=false;document.getElementById("p").focus()};document.getElementById("close").onclick=()=>{d.hidden=true;document.body.focus()};document.addEventListener("keydown",(e)=>{if(e.key==="Escape"&&!d.hidden){d.hidden=true;document.body.focus()}});</script>
+</body>
+</html>
