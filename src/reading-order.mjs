@@ -176,7 +176,7 @@ export async function startReading(page, reader) {
 // button at the end marks the end of the page, because NVDA says nothing more at the bottom.
 async function readPageByText(page, reader, { limit }) {
   await page.evaluate(() => {
-    for (const [id, text, where] of [["audit-reading-start", "Reading check starts", "prepend"], ["audit-reading-end", "Reading check ends", "append"]]) {
+    for (const [id, text, where] of [["audit-reading-start", "Reading check starts", "prepend"], ["audit-reading-before", "Reading check", "prepend"], ["audit-reading-end", "Reading check ends", "append"]]) {
       const marker = document.createElement("button");
       marker.id = id;
       marker.textContent = text;
@@ -184,16 +184,13 @@ async function readPageByText(page, reader, { limit }) {
     }
   });
   await page.bringToFront();
-  // Guidepup records only the speech of its own commands. From an unfocused page, its Tab lands on the
+  // Guidepup records only the speech of its own commands. From the button before it, its Tab lands on the
   // start marker, NVDA announces it, and the browse cursor follows focus there.
   const heard = async (pattern) => (await reader.spokenPhraseLog()).some((phrase) => pattern.test(phrase));
   let started = false;
   const sample = [];
   for (let attempt = 0; attempt < 3 && !started; attempt++) {
-    await page.evaluate(() => {
-      document.activeElement?.blur();
-      window.getSelection()?.removeAllRanges();
-    });
+    await page.locator("#audit-reading-before").focus();
     await delay(300);
     await reader.clearSpokenPhraseLog();
     await reader.press(page, "Tab", true);
@@ -230,7 +227,7 @@ async function readPageByText(page, reader, { limit }) {
     }
     items.push({ text, phrase: "", box: null, index: null });
   }
-  await page.evaluate(() => document.querySelectorAll("#audit-reading-start, #audit-reading-end").forEach((marker) => marker.remove()));
+  await page.evaluate(() => document.querySelectorAll("#audit-reading-before, #audit-reading-start, #audit-reading-end").forEach((marker) => marker.remove()));
   return { items, end };
 }
 
