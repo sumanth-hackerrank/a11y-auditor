@@ -90,8 +90,14 @@ test("the phrase judge decides ARIA-AT assertions the way a person reads them", 
   assert.equal(judgeAssertion("Role 'checkbox' is conveyed", "Lettuce, unticked, tick box"), true);
   assert.equal(judgeAssertion("State 'not checked' is conveyed", "Lettuce, unticked, tick box"), true);
   assert.equal(judgeAssertion("Position of the radio button, 2, is conveyed", "Thick crust radio button 2 of 3"), true);
-  assert.equal(judgeAssertion("Numeric value, '5', is not conveyed", "Temperature slider 5"), false);
-  assert.equal(judgeAssertion("Numeric value, '5', is not conveyed", "Temperature slider five degrees"), true);
+  assert.equal(judgeAssertion("Numeric value, '5', is not conveyed", "Temperature slider 5"), null, "Depends on how the rest was heard");
+  assert.equal(judgeAssertion("Name 'W3C website' is conveyed", "W 3C website, link"), true);
+  assert.equal(judgeAssertion("State of the radio button, 'unchecked', is conveyed", "Regular crust, radio button, not checked, 1 of 3"), true);
+  assert.equal(judgeAssertion("State of the radio button, 'checked', is conveyed", "Thin crust selected radio button, 3 of 3"), true);
+  assert.equal(judgeAssertion("Row number of the cell, '1', is conveyed", "01-Jan-16, row 2, Date, column 1"), false);
+  assert.equal(judgeAssertion("Column number of the cell, '1', is conveyed", "01-Jan-16, row 2, Date, column 1"), true);
+  assert.equal(judgeAssertion("Role 'grid' is conveyed", "Transactions, table"), false);
+  assert.equal(judgeAssertion("Role 'tab list' is conveyed", "Maria Ahlefeldt selected tab, 1 of 4 Danish Composers tab group"), true);
   assert.equal(judgeAssertion("Screen reader switched from reading mode to interaction mode|{screenReader} switched", nvda), null);
   assert.equal(judgeAssertion("The ability to enter or edit text is conveyed", "edit"), null);
 });

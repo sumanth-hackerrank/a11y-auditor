@@ -16,7 +16,7 @@ A sidebar read after the main content is fine. A price read after the name of th
 
 ## Test
 
-1. Run `npm run reading-order -- --url <page> --report results/reading-order.json`. Leave the keyboard and mouse alone while VoiceOver speaks. If another app comes to the front, the run stops and saves nothing, so that private text never reaches a report.
+1. Run `npm run reading-order -- --url <page> --report results/reading-order.json`. Leave the keyboard and mouse alone while VoiceOver or NVDA speaks. If another app comes to the front, the run stops and saves nothing, so that private text never reaches a report.
 2. Read the section "Order read by VoiceOver" without looking at the page. Does it make sense?
 3. Look at each item marked Jump. It sits above or before the previous item on the page.
 4. Look at what was visible but never announced. See the table below.

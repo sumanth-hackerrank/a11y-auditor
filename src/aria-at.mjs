@@ -224,18 +224,20 @@ const roleWords = {
   "radio group": ["radio group", "grouping", "group"], radiogroup: ["radio group", "grouping", "group"],
   button: ["button"], "menu button": ["menu button", "pop up button", "popup button", "button"], link: ["link"],
   menu: ["menu"], "menu item": ["menu item"], menuitem: ["menu item"], menubar: ["menu bar"], "menu bar": ["menu bar"],
-  tab: ["tab"], "tab list": ["tab control", "tab list"], tablist: ["tab control", "tab list"], "tab panel": ["property page", "tab panel"],
+  tab: ["tab"], "tab list": ["tab control", "tab list", "tab group"], tablist: ["tab control", "tab list", "tab group"], "tab panel": ["property page", "tab panel"],
   slider: ["slider"], switch: ["switch", "toggle button"], "toggle button": ["toggle button", "button"],
   combobox: ["combo box", "combobox", "pop up button"], "combo box": ["combo box", "combobox", "pop up button"],
   listbox: ["list box", "list"], "list box": ["list box", "list"], dialog: ["dialog"], heading: ["heading"],
   group: ["grouping", "group"], textbox: ["edit", "text field", "edit text"], "spin button": ["spin button", "stepper"],
-  spinbutton: ["spin button", "stepper"], grid: ["table", "grid"], table: ["table"], "column header": ["column header", "column"],
+  spinbutton: ["spin button", "stepper"], grid: ["grid"], table: ["table"], "column header": ["column header", "column"],
   "row header": ["row header", "row"], meter: ["meter", "level indicator", "progress"], region: ["region"], navigation: ["navigation"],
   main: ["main"], banner: ["banner"], complementary: ["complementary"], form: ["form"], alert: ["alert"], list: ["list"],
 };
 const stateWords = {
   "not checked": { say: ["not checked", "unchecked", "unticked"] },
-  checked: { say: ["checked", "ticked"], unless: ["not checked", "unchecked", "unticked", "half checked", "partially checked"] },
+  unchecked: { say: ["not checked", "unchecked", "unticked"] },
+  // VoiceOver says "selected" for a checked radio button.
+  checked: { say: ["checked", "ticked", "selected"], unless: ["not checked", "unchecked", "unticked", "half checked", "partially checked", "not selected"] },
   "partially checked": { say: ["half checked", "partially checked", "mixed"] }, mixed: { say: ["half checked", "partially checked", "mixed"] },
   "not pressed": { say: ["not pressed"] }, pressed: { say: ["pressed", "selected"], unless: ["not pressed"] },
   expanded: { say: ["expanded"] }, collapsed: { say: ["collapsed"] },
@@ -245,6 +247,9 @@ const stateWords = {
 };
 
 const anyPhrase = (speech, list) => list.some((phrase) => containsPhrase([speech], phrase));
+// NVDA can split a word such as "W3C" into "W 3C", so names also match with the spaces left out.
+const squash = (value) => wordsOf(value).join("");
+const hasText = (speech, term) => containsPhrase([speech], term) || (squash(term).length > 3 && squash(speech).includes(squash(term)));
 
 // A transparent stand-in for a person: decides an ARIA-AT assertion from speech text alone, the way
 // this project checks control speech. Returns null when it cannot judge the assertion.
@@ -261,6 +266,17 @@ export function judgeAssertion(statement, spoken) {
     heard = anyPhrase(speech, roleWords[role] ?? [role]);
   } else if (!terms.length) {
     return null;
+  } else if (/^(?:numeric|minimum|maximum) value\b/i.test(text)) {
+    // Whether a bare number counts depends on how the person heard the rest of the value.
+    return null;
+  } else if (/^row number\b/i.test(text)) {
+    heard = terms.every((term) => containsPhrase([speech], `row ${term}`));
+  } else if (/^column number\b/i.test(text)) {
+    heard = terms.every((term) => containsPhrase([speech], `column ${term}`));
+  } else if (/^position\b/i.test(text)) {
+    heard = terms.every((term) => containsPhrase([speech], `${term} of`));
+  } else if (/^number of items\b/i.test(text)) {
+    heard = terms.every((term) => containsPhrase([speech], `of ${term}`) || containsPhrase([speech], `${term} items`));
   } else if (/^(?:role|change in role)\b/i.test(text) || /\brole of\b/i.test(text)) {
     heard = terms.every((term) => anyPhrase(speech, roleWords[term.toLowerCase()] ?? [term]));
   } else if (/\bstate\b/i.test(text)) {
@@ -270,7 +286,7 @@ export function judgeAssertion(statement, spoken) {
       return anyPhrase(speech, state.say) && !(state.unless && anyPhrase(speech, state.unless));
     });
   } else {
-    heard = terms.every((term) => containsPhrase([speech], term));
+    heard = terms.every((term) => hasText(speech, term));
   }
   return negative ? !heard : heard;
 }
