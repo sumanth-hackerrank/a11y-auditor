@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { MockLanguageModelV3 } from "ai/test";
 import { controlAssertions, judgeSpeech, reviewReport } from "../src/ai-recipes.mjs";
 import {
-  fetchReports, humanResults, judgeAssertion, loadPlans, markdownReport, maximalPhrases, parseCsv, recall, scenarioKey, serveFolder, summarizeAccuracy,
+  chooseReports, fetchReports, humanResults, judgeAssertion, loadPlans, markdownReport, maximalPhrases, parseCsv, recall, scenarioKey, serveFolder, summarizeAccuracy,
 } from "../src/aria-at.mjs";
 import { containsPhrase } from "../src/checkpoints.mjs";
 import { splitBatches } from "../src/screen-readers.mjs";
@@ -29,7 +29,7 @@ test("the plan loader finds Tab scenarios and the page that runs their setup", a
     const data = join(root, "tests", "apg", "checkbox", "data");
     await mkdir(data, { recursive: true });
     await writeFile(join(data, "tests.csv"), "testId,title,presentationNumber,setupScript\nnav,Navigate forwards to a checkbox,1,setFocusBeforeCheckbox\nread,Read the checkbox,2,\n");
-    await writeFile(join(data, "nvda-commands.csv"), "testId,command,settings\nnav,tab,browseMode\nnav,down,browseMode\nread,shift+tab,\n");
+    await writeFile(join(data, "nvda-commands.csv"), "testId,command,settings\nnav,tab,browseMode\nnav,tab,focusMode\nnav,down,browseMode\nread,shift+tab,\n");
     await writeFile(join(data, "voiceover_macos-commands.csv"), "testId,command,settings\nnav,ctrl+opt+right,\n");
     await writeFile(join(data, "references.csv"), "refId,type,value,linkText\nreference,metadata,reference/2025-10-2/checkbox.html,Page\n");
     const [plan] = await loadPlans(root, "nvda");
@@ -116,14 +116,25 @@ test("the summary separates capture errors from judging errors", () => {
   assert.match(markdown, /AI checks .* \| not run/);
 });
 
-test("the report query reports GraphQL errors instead of returning nothing", async () => {
+test("reports are listed, one per plan is chosen, and each is read on its own; errors are reported", async () => {
   const fetcher = async () => new Response(JSON.stringify({ errors: [{ message: "Cannot query field" }] }), { status: 400 });
   await assert.rejects(fetchReports("nvda", { fetcher }), /HTTP 400.*Cannot query field/);
+  const asked = [];
   const ok = async (_url, request) => {
-    assert.deepEqual(JSON.parse(request.body).variables, { atId: "2" });
-    return new Response(JSON.stringify({ data: { testPlanReports: [] } }));
+    const { query, variables } = JSON.parse(request.body);
+    asked.push(variables);
+    if (query.includes("AccuracyReportList")) {
+      return new Response(JSON.stringify({ data: { testPlanReports: [
+        { id: "5", browser: { key: "firefox" }, testPlanVersion: { testPlan: { directory: "apg/checkbox" } } },
+        { id: "3", browser: { key: "chrome" }, testPlanVersion: { testPlan: { directory: "apg/checkbox" } } },
+        { id: "4", browser: { key: "chrome" }, testPlanVersion: { testPlan: { directory: "apg/switch" } } },
+      ] } }));
+    }
+    return new Response(JSON.stringify({ data: { testPlanReport: { id: variables.id } } }));
   };
-  assert.deepEqual(await fetchReports("nvda", { fetcher: ok }), []);
+  assert.deepEqual(await fetchReports("nvda", { fetcher: ok, directories: ["apg/checkbox"] }), [{ id: "3" }]);
+  assert.deepEqual(asked, [{ atId: "2" }, { id: "3" }]);
+  assert.deepEqual(chooseReports([{ id: "9", browser: { key: "safari_macos" }, testPlanVersion: { testPlan: { directory: "apg/a" } } }, { id: "10", browser: { key: "safari_macos" }, testPlanVersion: { testPlan: { directory: "apg/a" } } }]).map(({ id }) => id), ["10"]);
 });
 
 test("the test page server stays inside its folder", async () => {

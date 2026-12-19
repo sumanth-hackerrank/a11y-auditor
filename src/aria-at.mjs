@@ -79,6 +79,8 @@ export async function loadPlans(root, at) {
         for (const { command } of commands.filter((item) => item.testId === test.testId)) {
           const key = keysByCommand[command.trim().toLowerCase()];
           if (!key) continue;
+          // A command can be listed once for each mode. Tab behaves the same in both.
+          if (scenarios.some((item) => item.testId === test.testId && item.key === key)) continue;
           const pagePath = test.setupScript ? page.replace(/\.html$/, `.${test.setupScript}.html`) : page;
           scenarios.push({ testId: test.testId, title: test.title, setupScript: test.setupScript || null, key, page: `${group}/${entry.name}/${pagePath}` });
         }
@@ -89,8 +91,12 @@ export async function loadPlans(root, at) {
   return plans;
 }
 
-const reportQuery = `query AccuracyReports($atId: ID!) {
-  testPlanReports(isFinal: true, atId: $atId) {
+// The list of final reports leaves out the results, so each chosen report is read on its own.
+const listQuery = `query AccuracyReportList($atId: ID!) {
+  testPlanReports(isFinal: true, atId: $atId) { id browser { key } testPlanVersion { testPlan { directory } } }
+}`;
+const reportQuery = `query AccuracyReport($id: ID!) {
+  testPlanReport(id: $id) {
     id
     browser { key }
     testPlanVersion { testPlan { directory } }
@@ -108,18 +114,42 @@ const reportQuery = `query AccuracyReports($atId: ID!) {
   }
 }`;
 
-export async function fetchReports(at, { endpoint = ariaAtEndpoint, fetcher = fetch } = {}) {
+async function graphql(query, variables, { endpoint, fetcher }) {
   const response = await fetcher(endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ query: reportQuery, variables: { atId: atIds[at] } }),
+    body: JSON.stringify({ query, variables }),
     signal: AbortSignal.timeout(120_000),
   });
   const body = await response.json().catch(() => null);
-  if (!response.ok || !body?.data) {
+  if (!response.ok || !body?.data || body.errors?.length) {
     throw new Error(`ARIA-AT returned HTTP ${response.status}: ${JSON.stringify(body?.errors ?? body).slice(0, 600)}`);
   }
-  return body.data.testPlanReports;
+  return body.data;
+}
+
+// One report per plan: Chrome first, then the newest (highest id).
+export function chooseReports(list) {
+  const best = new Map();
+  for (const report of list ?? []) {
+    const directory = report.testPlanVersion?.testPlan?.directory;
+    if (!directory) continue;
+    const score = [report.browser?.key === "chrome" ? 1 : 0, Number(report.id) || 0];
+    const current = best.get(directory);
+    if (!current || score[0] > current.score[0] || (score[0] === current.score[0] && score[1] > current.score[1])) best.set(directory, { report, score });
+  }
+  return [...best.values()].map(({ report }) => report);
+}
+
+export async function fetchReports(at, { endpoint = ariaAtEndpoint, fetcher = fetch, directories = null } = {}) {
+  const { testPlanReports } = await graphql(listQuery, { atId: atIds[at] }, { endpoint, fetcher });
+  const chosen = chooseReports(testPlanReports).filter((report) => !directories || directories.includes(report.testPlanVersion.testPlan.directory));
+  const reports = [];
+  for (const { id } of chosen) {
+    const { testPlanReport } = await graphql(reportQuery, { id }, { endpoint, fetcher });
+    if (testPlanReport) reports.push(testPlanReport);
+  }
+  return reports;
 }
 
 const commandKey = (commands = []) => {
@@ -362,10 +392,10 @@ async function main() {
   const limit = values.limit ? Number(values.limit) : Infinity;
   const timing = { quietMs: Number(values["quiet-ms"]), maxMs: Number(values["max-ms"]) };
 
-  const reports = values.reports ? JSON.parse(await readFile(values.reports, "utf8")) : await fetchReports(at);
+  const plans = (await loadPlans(values["aria-at"], at)).filter(({ directory }) => !wanted || wanted.some((plan) => directory.endsWith(plan)));
+  const reports = values.reports ? JSON.parse(await readFile(values.reports, "utf8")) : await fetchReports(at, { directories: plans.map(({ directory }) => directory) });
   if (values["save-reports"]) await writeFile(values["save-reports"], JSON.stringify(reports));
   const human = humanResults(reports);
-  const plans = (await loadPlans(values["aria-at"], at)).filter(({ directory }) => !wanted || wanted.some((plan) => directory.endsWith(plan)));
   const commandsSeen = new Set(reports.flatMap((report) => (report.finalizedTestResults ?? []).flatMap((result) => (result.scenarioResults ?? []).map((item) => (item.scenario?.commands ?? []).map((command) => command.text).join(" + ")))));
   console.log(`ARIA-AT has ${reports.length} final ${at} reports with ${human.size} Tab or Shift+Tab results. Commands seen include: ${[...commandsSeen].slice(0, 12).join(" | ")}.`);
   console.log(`Local plans: ${plans.length}. Examples: ${plans.slice(0, 2).flatMap(({ directory, scenarios }) => scenarios.slice(0, 2).map((item) => scenarioKey(directory, item))).join(" ; ")}. Human examples: ${[...human.keys()].slice(0, 4).join(" ; ")}.`);

@@ -184,12 +184,19 @@ async function readPageByText(page, reader, { limit }) {
     }
   });
   await page.bringToFront();
-  await reader.clearSpokenPhraseLog();
   await page.locator("#audit-reading-start").focus();
-  const heardStart = async () => (await reader.spokenPhraseLog()).some((phrase) => /reading check starts/i.test(phrase));
-  const deadline = Date.now() + 5000;
-  while (Date.now() < deadline && !await heardStart()) await delay(100);
-  if (!await heardStart()) throw new Error("The screen reader did not reach the start of the page. Keep the browser window in front and leave the keyboard alone.");
+  await delay(500);
+  // Guidepup records only the speech of its own commands, so the reader steps back and then onto the start marker.
+  const heard = async (pattern) => (await reader.spokenPhraseLog()).some((phrase) => pattern.test(phrase));
+  await reader.cursorPrevious?.();
+  let started = false;
+  for (let attempt = 0; attempt < 4 && !started; attempt++) {
+    await reader.clearSpokenPhraseLog();
+    await reader.cursorNext();
+    const wait = Date.now() + 2000;
+    while (Date.now() < wait && !(started = await heard(/reading check starts/i))) await delay(100);
+  }
+  if (!started) throw new Error("The screen reader did not reach the start of the page. Keep the browser window in front and leave the keyboard alone.");
   const items = [];
   let end = "limit";
   let quiet = 0;
