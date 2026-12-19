@@ -596,9 +596,9 @@ export async function runAudit(values, sharedSession) {
   console.log(`JSON evidence: ${reportPath}`);
   console.log(`Excel violations: ${workbookPath}`);
   for (const { id, title, result } of report.checkpoints) console.log(`  ${id} ${title}: ${result}`);
-  // What each failed check expected and heard, so a CI log explains the failure without the report.
-  for (const check of evidence.checks.filter(({ result }) => result === "fail").slice(0, 10)) {
-    console.log(`    step ${check.step} ${check.id}: ${check.reason ?? check.summary ?? "failed"}${check.announcements?.length ? ` Heard: ${JSON.stringify(check.announcements.slice(0, 4))}` : ""}`);
+  // What each failed or undecided check expected and heard, so a CI log explains it without the report.
+  for (const check of evidence.checks.filter(({ result }) => ["fail", "inconclusive", "blocked"].includes(result)).slice(0, 10)) {
+    console.log(`    step ${check.step} ${check.id}: ${check.result}: ${check.reason ?? check.summary ?? ""}${check.announcements?.length ? ` Heard: ${JSON.stringify(check.announcements.slice(0, 4))}` : ""}`);
   }
   for (const error of evidence.errors) console.error(error);
   return { code: codes[report.result], report: evidence, reportPath };
