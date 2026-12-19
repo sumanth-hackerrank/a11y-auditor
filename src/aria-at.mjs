@@ -501,6 +501,30 @@ async function verifySafariCapture(safari, reader, serverUrl) {
   throw new Error("Safari did not move focus to a link, or VoiceOver did not announce it.");
 }
 
+// Asks the AI judge about the captured speech, a few scenarios per request, spaced out for free tiers.
+export async function judgeWithAi(rows, ai, at, batchSize = 6) {
+  const { judgeSpeechBatch } = await import("./ai-recipes.mjs");
+  const pending = rows.filter((row) => row.captured.length && row.assertions.some((item) => item.scored !== false));
+  let failures = 0;
+  for (let start = 0; start < pending.length; start += batchSize) {
+    const batch = pending.slice(start, start + batchSize);
+    const begun = Date.now();
+    try {
+      const results = await judgeSpeechBatch({ model: ai.model, screenReader: at, items: batch.map((row) => ({ speech: row.captured, assertions: row.assertions.map(({ text }) => text) })) });
+      batch.forEach((row, index) => row.assertions.forEach((item, slot) => { item.fromAi = results[index][slot]?.conveyed ?? null; item.aiReason = results[index][slot]?.reason; }));
+    } catch (error) {
+      failures++;
+      for (const row of batch) row.aiError = error.message.slice(0, 200);
+      const detail = [error.statusCode && `HTTP ${error.statusCode}`, error.cause?.message?.slice(0, 300), typeof error.responseBody === "string" && `response: ${error.responseBody.slice(0, 400)}`].filter(Boolean).join(" | ");
+      console.log(`AI check failed for scenarios ${start + 1}-${start + batch.length}: ${error.message.slice(0, 200)}${detail ? ` (${detail})` : ""}`);
+    }
+    const wait = ai.minIntervalMs - (Date.now() - begun);
+    if (wait > 0 && start + batchSize < pending.length) await delay(wait);
+  }
+  console.log(`AI checks done for ${pending.length} scenarios in ${Math.ceil(pending.length / batchSize)} requests, ${failures} failed.`);
+  return failures;
+}
+
 async function main() {
   const { values } = parseArgs({ options: {
     "aria-at": { type: "string" }, at: { type: "string" }, output: { type: "string", default: "results/aria-at" },

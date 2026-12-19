@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { MockLanguageModelV3 } from "ai/test";
 import { extractJson, generateJson, resolveAi } from "../src/ai-models.mjs";
 import { judgeSpeechBatch } from "../src/ai-recipes.mjs";
+import { judgeWithAi } from "../src/aria-at.mjs";
 import { z } from "zod";
 
 const exists = async () => true;
@@ -63,4 +64,19 @@ test("a batch answer is matched to its items in order, and a missing item gets n
   });
   const results = await judgeSpeechBatch({ model, screenReader: "nvda", items: [{ speech: ["a"], assertions: ["x"] }, { speech: ["b"], assertions: ["y"] }] });
   assert.deepEqual(results.map((list) => list.map(({ conveyed }) => conveyed)), [[null], [false]]);
+});
+
+test("the accuracy run fills in AI verdicts per assertion, and leaves rows without speech alone", async () => {
+  const model = new MockLanguageModelV3({
+    doGenerate: async () => ({
+      content: [{ type: "text", text: JSON.stringify({ results: [{ item: 0, verdicts: [{ index: 0, conveyed: true, reason: "ok" }, { index: 1, conveyed: false, reason: "missing" }] }] }) }],
+      finishReason: { unified: "stop" }, usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } }, warnings: [],
+    }),
+  });
+  const rows = [
+    { captured: ["Lettuce, check box"], assertions: [{ text: "a", scored: true, fromAi: null }, { text: "b", scored: true, fromAi: null }] },
+    { captured: [], assertions: [{ text: "c", scored: true, fromAi: null }] },
+  ];
+  assert.equal(await judgeWithAi(rows, { model, minIntervalMs: 0 }, "nvda"), 0);
+  assert.deepEqual(rows.flatMap((row) => row.assertions.map(({ fromAi }) => fromAi)), [true, false, null]);
 });
