@@ -39,3 +39,15 @@ Adjust `--focus-ms`, `--settle-ms`, `--speech-ms`, `--status-ms`, or `--ready-ms
 Audits, discovery, and the interaction check accept cookie notices automatically so that the page behind them can be tested. Only a button in a notice about cookies is pressed. Terms of service and other agreements are left for you. The report says when a notice was accepted, because the notice itself is then untested. Use `--keep-cookies` to leave it open and test it.
 
 The tested site may also use the camera, microphone, location, and notifications. In Chromium the camera and microphone are simulated, and the location is fixed, so nothing real is recorded. Firefox and WebKit support fewer permissions and no simulated devices. Use `--deny-permissions` to test what people see when access is not granted.
+
+## Focus order map and vision check
+
+Every audit takes a full-page screenshot at the start and draws the focus order map on it. A dialog opening or closing, or a move to another page, starts a new map with a fresh screenshot. Each step is compared with the steps before it (focus direction, label in name, focus outside an open dialog, group or list names not heard). These findings are marked Needs review and change no verdict.
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `--vision` | off | Screenshots every step and asks an AI vision model about each one. See the README for providers. |
+| `--vision-batch` | 4 | Steps per AI call. |
+| `--no-focus-map` | off | Skips the full-page screenshot and the map. |
+
+`npm run vision -- results/voiceover.json` runs the vision check on a report you already have and rewrites its HTML and Excel files. With `--private-evidence` or a stored sign-in, no screenshots are kept, so there is no map and no vision check.

@@ -20,8 +20,14 @@ flowchart TD
     voiceover[VoiceOver through AppleScript]
     nvda[NVDA through Guidepup, tested on the sample page only]
   end
+  browser --> map[Full-page focus order map]
+  map --> sequence[Direction and context checks]
   silent --> findings[Findings and screenshots]
   speech --> findings
+  sequence --> findings
+  findings -. optional .-> ai[AI second opinion and vision check]
+  map -. views around each step .-> ai
+  ai -. advisory .-> findings
   findings --> html[HTML]
   findings --> excel[Excel]
   findings --> json[JSON]
@@ -40,6 +46,9 @@ flowchart TD
 | Accuracy | W3C ARIA-AT human results, compared on macOS and Windows runners | `src/aria-at.mjs` |
 | Cookies and permissions | Playwright, with a simulated camera and microphone in Chromium | `src/consent.mjs` |
 | Screenshots | Playwright and a small PNG writer for the borders | `src/capture.mjs`, `src/png.mjs` |
+| Focus order map | Full-page screenshot with numbered frames and arrows | `src/focus-map.mjs` |
+| Sequence checks | Element positions and the page, compared step by step | `src/sequence.mjs`, `src/order.mjs` |
+| AI checks | AI SDK with free providers, or an installed CLI; cache, batching, and parallel calls | `src/ai-models.mjs`, `src/ai-recipes.mjs`, `src/vision.mjs` |
 | Reports | HTML, `xlsx-populate` for Excel, `jszip` for ZIP | `src/reporting.mjs`, `src/violations.mjs`, `src/bundle.mjs` |
 | Test case drafts | AI SDK, optional. A person must review each draft | `src/plan.mjs`, `src/planner.mjs` |
 | AI checks | AI SDK, optional. Second opinions on announcements | `src/ai-recipes.mjs`, `src/ai-review.mjs` |

@@ -1,22 +1,173 @@
 # Deque accessibility auditor
 
-Run one keyboard journey against Deque checkpoints **2.4.3.a Focus Order**, **4.1.2.a Name, Role, Value**, and **4.1.3.a Status Messages**. The same plan runs with real VoiceOver on macOS and NVDA on Windows. Each run creates an HTML timeline, JSON evidence, and an Excel violation workbook. Each step shows its element with a green border for a pass and a red border for a failure. Failing steps also have a viewport screenshot.
+Checks how a web page sounds to a screen reader user. The auditor drives a real browser and a real screen reader (VoiceOver on macOS, NVDA on Windows), follows a keyboard journey, and checks it against Deque checkpoints **2.4.3.a Focus Order**, **4.1.2.a Name, Role, Value**, and **4.1.3.a Status Messages**. Each run writes an HTML report, JSON evidence, and an Excel workbook with screenshots.
 
-## Quick start
+Its accuracy is measured against W3C ARIA-AT, where people recorded what screen readers actually said: see [accuracy and limits](docs/guides/12-accuracy-and-limits.md).
 
-From this directory, use Node.js 24.
+## Five-minute quick start
+
+You need Node.js 24 and Git.
+
+### Any computer: browser only (no screen reader)
+
+```sh
+git clone https://github.com/sumanthtps/deque-a11y-auditor.git
+cd deque-a11y-auditor
+npm ci
+npx playwright install chromium
+npm run audit -- --browser-only
+```
+
+Open `results/browser-only.html`. Browser-only mode checks keyboard focus and the page itself, and draws the focus order map. Speech checks show as blocked, because nothing was spoken.
+
+### macOS with VoiceOver
+
+1. Open **VoiceOver Utility**, and under General turn on **Allow VoiceOver to be controlled with AppleScript**.
+2. In **System Settings > Privacy & Security > Accessibility**, allow the Terminal or editor you run the audit from.
+3. Run:
 
 ```sh
 npm ci
 npx playwright install chromium
-npm test
-npm run verify:browser
-npm run suite -- --browser-only
+npm run audit
 ```
 
-Open `results/suite/index.html`. For an example failure with a screenshot and an Excel row, open `results/browser-focus.html` after browser verification. Browser-only mode confirms keyboard focus and captures page evidence. It marks speech checks as blocked.
+Open `results/voiceover.html`. VoiceOver starts by itself and talks while the audit runs, so keep the desktop visible.
 
-## Follow the setup steps
+### Windows with NVDA
+
+```sh
+npm ci
+npx playwright install chromium
+npx guidepup setup
+npx guidepup install nvda
+npm run audit
+```
+
+Open `results/nvda.html`. Keep the Windows session unlocked while it runs.
+
+### Your own page
+
+```sh
+npm run auto -- --url https://staging.example.com/        # no test file: scans and reads the page
+npm run audit -- --url https://staging.example.com/ --case cases/your-journey.json
+```
+
+Only audit sites you own or have permission to test. [Writing a journey](docs/02-authoring.md) explains the case file.
+
+## What a report shows
+
+Every audit writes three files next to each other in `results/`:
+
+- **HTML report**: each step of the journey with a screenshot of the focused element, framed green for a pass and red for a failure; what the screen reader said; the focus order map; and findings grouped by checkpoint.
+- **Excel workbook** (`*-violations.xlsx`): one row per finding in Deque's column layout, with links to screenshots. The HTML report also has a **Download Excel and screenshots** button with everything in one ZIP.
+- **JSON evidence**: everything above, for scripts and CI.
+
+A sample report from the bundled practice page is in [docs/sample-report](docs/sample-report/README.md). Run `npm run verify:browser` to make a fresh set, including a failing one (`results/browser-focus.html`).
+
+## How it works
+
+```mermaid
+flowchart LR
+  case[Journey file or URL] --> browser[Playwright and Chromium]
+  browser --> reader[VoiceOver or NVDA]
+  browser --> silent[axe-core, page rules, keyboard pass]
+  browser --> map[Full-page focus order map]
+  reader --> verdicts[Scripted pass or fail per step]
+  silent --> verdicts
+  map --> sequence[Direction and context checks]
+  verdicts --> reports[HTML, Excel, JSON]
+  sequence --> reports
+  verdicts -. optional .-> ai[AI second opinion and vision check]
+  map -. optional .-> ai
+  ai -. advisory .-> reports
+```
+
+Verdicts come only from what the browser and the screen reader actually did. The AI checks are optional, run on free models or a CLI you already use, and never change a verdict. The [architecture guide](docs/guides/architecture.md) lists every part and file.
+
+## Settings
+
+Environment variables, all optional:
+
+| Variable | Default | What it does |
+|---|---|---|
+| `A11Y_AI_PROVIDER` | `auto` for `ai-review` and `--vision`, otherwise off | `auto`, `ollama`, `gemini`, `groq`, `gateway`, `cli:claude`, `cli:codex`, `cli:gemini`, or `cli:ollama` |
+| `A11Y_AI_MODEL` | each provider's default (`qwen2.5:7b` for Ollama, `gemini-2.5-flash`, `llama-3.3-70b-versatile` for Groq) | the model to use; for the vision check pick a vision model, such as `qwen2.5vl:3b` |
+| `A11Y_AI_CLI` | the tool's usual command | path to the Claude Code (or other) command if it is not on the PATH |
+| `A11Y_AI_CONCURRENCY` | 2 (Ollama 1; rate-limited free tiers always 1) | AI calls at once |
+| `A11Y_AI_CACHE` | `.cache/a11y-ai` | folder for cached AI answers, or `off` |
+| `OLLAMA_HOST` | `http://127.0.0.1:11434` | where Ollama runs |
+| `GEMINI_API_KEY` or `GOOGLE_API_KEY` | none | Gemini free tier key |
+| `GROQ_API_KEY` | none | Groq free tier key |
+| `AI_GATEWAY_API_KEY` | none | Vercel AI Gateway key, with `A11Y_AI_MODEL` set to a gateway model ID |
+| `A11Y_PLAN_MODEL`, `A11Y_JUDGE_MODEL` | none | older names for the model, still read |
+
+In GitHub Actions, set these under **Settings > Secrets and variables > Actions**:
+
+| Name | Kind | Default | Used by |
+|---|---|---|---|
+| `A11Y_AI_PROVIDER`, `A11Y_AI_MODEL` | variable | `ollama`, `qwen2.5:7b` | the AI judge in the accuracy workflow |
+| `A11Y_VISION_PROVIDER`, `A11Y_VISION_MODEL` | variable | `ollama`, `qwen2.5vl:3b` | the vision job |
+| `GEMINI_API_KEY`, `GROQ_API_KEY`, `AI_GATEWAY_API_KEY` | secret | none | only if you choose that provider |
+
+Keys belong in your shell, a local `.env` file that Git ignores, or Actions secrets. Never commit them.
+
+Command options such as `--browser`, `--focus-ms`, `--speech-ms`, `--vision`, `--vision-batch`, and `--no-focus-map` are listed in [running audits](docs/03-running-audits.md).
+
+## Optional AI checks
+
+AI checks give a second opinion on what a screen reader announced. They never change a result, and they can run for free:
+
+```sh
+npm run ai-review -- results/voiceover.json                                  # picks an installed AI CLI or a running Ollama
+A11Y_AI_PROVIDER=cli:claude npm run ai-review -- results/voiceover.json     # Claude Code, already signed in
+A11Y_AI_PROVIDER=ollama npm run ai-review -- results/voiceover.json         # Ollama on this computer
+A11Y_AI_PROVIDER=gemini GEMINI_API_KEY=... npm run ai-review -- results/nvda.json  # Gemini free tier
+```
+
+`cli:gemini`, `cli:codex`, `cli:ollama`, and `groq` work too. In GitHub Actions, the accuracy workflow runs a free model in Ollama on the runner, with no setup. See [step 11](docs/11-accuracy-and-ai.md).
+
+### Use an AI command line tool you already have
+
+With no `A11Y_AI_PROVIDER`, `auto` is used: the first of Claude Code, Codex, and Gemini CLI that is installed, then Ollama if it is running. Each tool must already be signed in; the auditor never signs in for you.
+
+| Tool | Set up once | Use | Screenshots for the vision check |
+|---|---|---|---|
+| Claude Code | `npm install -g @anthropic-ai/claude-code`, then run `claude` once and sign in | `A11Y_AI_PROVIDER=cli:claude` | Yes, read with its Read tool |
+| Codex | `npm install -g @openai/codex`, then `codex login` | `A11Y_AI_PROVIDER=cli:codex` (`A11Y_AI_MODEL` picks the model) | Yes, passed with `codex exec -i` |
+| Gemini CLI | `npm install -g @google/gemini-cli`, then run `gemini` once and sign in | `A11Y_AI_PROVIDER=cli:gemini` | Yes, as `@file` references |
+| Ollama | Install from ollama.com, then `ollama pull qwen2.5:7b` and, for vision, `ollama pull qwen2.5vl:3b` | `A11Y_AI_PROVIDER=ollama` (API) or `cli:ollama` | Yes, with a vision model in `A11Y_AI_MODEL` |
+
+If a tool is missing, the AI step is skipped with a message that says which one, and the audit still finishes.
+
+These settings keep CLI runs fast:
+
+- `A11Y_AI_CONCURRENCY`: how many AI calls run at once. The default is 2 (1 for Ollama, and always 1 for rate-limited free tiers).
+- `A11Y_AI_CACHE`: answers are cached in `.cache/a11y-ai`, keyed by the model, prompt, and screenshots, so an unchanged page costs nothing the second time. Set it to another folder, or to `off`.
+- Steps are sent in batches (`--vision-batch`, default 4), one call per batch rather than one per step. Each answer is checked against a JSON schema; a malformed answer gets one more try.
+
+## Focus order map, sequence checks, and the vision check
+
+Every audit now takes a full-page screenshot at the start (after scrolling once so lazy content loads) and draws a **focus order map** on it: each focused element is framed and numbered, with arrows from step to step. Opening a dialog or moving to another page starts a new map. The maps are in the HTML report and in the Excel and screenshots download.
+
+Each step is also compared with the steps before it, from element positions and the page itself. These findings are marked Needs review and never change a verdict:
+
+- a Tab that moves back up the page or backwards along a row (Shift+Tab the other way)
+- a visible label that is not part of the accessible name (WCAG 2.5.3)
+- focus on an element with no visible size, or outside an open modal dialog
+- entering a group, dialog, list, or table column without its name or item count being heard
+
+Add `--vision` to send each step to an AI vision model as well:
+
+```sh
+npm run audit -- --vision                       # with a screen reader
+npm run audit -- --browser-only --vision        # browser only
+npm run vision -- results/voiceover.json        # on a report you already have
+```
+
+The model gets a view cut from the map around each step and its neighbours, sized to stay sharp, not the whole page. It looks for visible labels missing from the spoken name, visible text that was never announced, moves that look out of order, and visible groups that were not named. Focus direction is decided from positions; the model only backs that up. Its findings are advisory.
+
+## All the guides
 
 1. [Install and configure the screen readers](docs/01-setup.md)
 2. [Author a journey with or without AI](docs/02-authoring.md)
@@ -29,18 +180,6 @@ Open `results/suite/index.html`. For an example failure with a screenshot and an
 9. [Measure accuracy and use the AI checks](docs/11-accuracy-and-ai.md)
 
 To test a whole site without writing test files, use the [automatic mode](docs/10-automatic-mode.md).
-
-## Optional AI checks
-
-AI checks give a second opinion on what a screen reader announced. They never change a result, and they can run for free:
-
-```sh
-A11Y_AI_PROVIDER=cli:claude npm run ai-review -- results/voiceover.json   # Claude Code, already signed in
-A11Y_AI_PROVIDER=ollama npm run ai-review -- results/voiceover.json       # Ollama on this computer
-A11Y_AI_PROVIDER=gemini GEMINI_API_KEY=... npm run ai-review -- results/nvda.json  # Gemini free tier
-```
-
-`cli:gemini`, `cli:codex`, `cli:ollama`, and `groq` work too. In GitHub Actions, the accuracy workflow runs a free model in Ollama on the runner, with no setup. See [step 11](docs/11-accuracy-and-ai.md).
 
 The [testing guides](docs/guides/README.md) explain what to test, how to test it, and how to fix it. They include the [architecture](docs/guides/architecture.md).
 

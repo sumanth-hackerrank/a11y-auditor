@@ -509,11 +509,17 @@ async function verifySafariCapture(safari, reader, serverUrl) {
 // Asks the AI judge about the captured speech, a few scenarios per request, spaced out for free tiers.
 export async function judgeWithAi(rows, ai, at, batchSize = 6) {
   const { judgeSpeechBatch } = await import("./ai-recipes.mjs");
+  const { mapLimit } = await import("./ai-models.mjs");
   const pending = rows.filter((row) => row.captured.length && row.assertions.some((item) => item.scored !== false));
+  const batches = [];
+  for (let start = 0; start < pending.length; start += batchSize) batches.push({ start, rows: pending.slice(start, start + batchSize) });
   let failures = 0;
-  for (let start = 0; start < pending.length; start += batchSize) {
-    const batch = pending.slice(start, start + batchSize);
-    const begun = Date.now();
+  let next = 0;
+  // Free tiers with a rate limit run one batch at a time, spaced out; others run a few at once.
+  await mapLimit(batches, ai.minIntervalMs ? 1 : ai.concurrency ?? 1, async ({ start, rows: batch }) => {
+    const wait = next - Date.now();
+    next = Math.max(Date.now(), next) + (ai.minIntervalMs ?? 0);
+    if (wait > 0) await delay(wait);
     try {
       const results = await judgeSpeechBatch({ model: ai.model, screenReader: at, timeoutMs: 300_000, items: batch.map((row) => ({ speech: row.captured, assertions: row.assertions.map(({ text }) => text) })) });
       batch.forEach((row, index) => row.assertions.forEach((item, slot) => { item.fromAi = results[index][slot]?.conveyed ?? null; item.aiReason = results[index][slot]?.reason; }));
@@ -523,10 +529,8 @@ export async function judgeWithAi(rows, ai, at, batchSize = 6) {
       const detail = [error.statusCode && `HTTP ${error.statusCode}`, error.cause?.message?.slice(0, 300), typeof error.responseBody === "string" && `response: ${error.responseBody.slice(0, 400)}`].filter(Boolean).join(" | ");
       console.log(`AI check failed for scenarios ${start + 1}-${start + batch.length}: ${error.message.slice(0, 200)}${detail ? ` (${detail})` : ""}`);
     }
-    const wait = ai.minIntervalMs - (Date.now() - begun);
-    if (wait > 0 && start + batchSize < pending.length) await delay(wait);
-  }
-  console.log(`AI checks done for ${pending.length} scenarios in ${Math.ceil(pending.length / batchSize)} requests, ${failures} failed.`);
+  });
+  console.log(`AI checks done for ${pending.length} scenarios in ${batches.length} requests, ${failures} failed.`);
   return failures;
 }
 

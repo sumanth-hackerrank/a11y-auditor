@@ -2,7 +2,7 @@
 // content or credentials, and returns structured, validated answers. Nothing here turns a result into
 // a pass: an AI verdict is a second opinion that a person confirms.
 import { z } from "zod";
-import { generateJson } from "./ai-models.mjs";
+import { generateJson, mapLimit } from "./ai-models.mjs";
 
 const verdictSchema = z.strictObject({
   verdicts: z.array(z.strictObject({
@@ -104,23 +104,25 @@ export async function reviewAnnouncement({ model, screenReader, speech, context 
 
 // Runs both recipes on the control and status checks of an audit report that captured speech.
 // Adds an aiReview to each, and leaves every result as it was.
-export async function reviewReport(report, { model, label, limit = 40 } = {}) {
-  let reviewed = 0;
+export async function reviewReport(report, { model, label, limit = 40, concurrency = 2 } = {}) {
+  const name = label ?? String(model?.modelId ?? model?.label ?? model);
+  const work = [];
   for (const check of report.checks ?? []) {
-    if (reviewed >= limit || !check.announcements?.length) continue;
+    if (work.length >= limit || !check.announcements?.length) continue;
     const assertions = check.id === "4.1.2.a" ? controlAssertions(check.expected)
       : check.id === "4.1.3.a" && check.expected ? [`The message '${check.expected}' is conveyed`] : [];
-    if (!assertions.length) continue;
-    reviewed++;
+    if (assertions.length) work.push({ check, assertions });
+  }
+  await mapLimit(work, concurrency, async ({ check, assertions }) => {
     try {
       const verdicts = await judgeSpeech({ model, screenReader: report.screenReader, speech: check.announcements, assertions });
       const review = check.id === "4.1.2.a"
         ? await reviewAnnouncement({ model, screenReader: report.screenReader, speech: check.announcements, context: `Expected: ${assertions.join("; ")}` })
         : null;
-      check.aiReview = { model: label ?? String(model?.modelId ?? model?.label ?? model), assertions: assertions.map((text, index) => ({ text, ...verdicts[index] })), ...(review && { announcement: review }) };
+      check.aiReview = { model: name, assertions: assertions.map((text, index) => ({ text, ...verdicts[index] })), ...(review && { announcement: review }) };
     } catch (error) {
-      check.aiReview = { model: label ?? String(model?.modelId ?? model?.label ?? model), error: error.message.slice(0, 300) };
+      check.aiReview = { model: name, error: error.message.slice(0, 300) };
     }
-  }
-  return reviewed;
+  });
+  return work.length;
 }

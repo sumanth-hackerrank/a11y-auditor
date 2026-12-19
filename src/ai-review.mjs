@@ -8,12 +8,12 @@ import { resolveAi } from "./ai-models.mjs";
 try {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: { model: { type: "string" }, provider: { type: "string" }, limit: { type: "string", default: "40" } } });
   if (!positionals.length) throw new Error("Pass one or more audit JSON reports. Set A11Y_AI_PROVIDER first, as in docs/11-accuracy-and-ai.md.");
-  const ai = await resolveAi({ ...process.env, ...(values.provider && { A11Y_AI_PROVIDER: values.provider }), ...(values.model && { A11Y_AI_MODEL: values.model }) });
+  const ai = await resolveAi({ ...process.env, ...(values.provider && { A11Y_AI_PROVIDER: values.provider }), ...(values.model && { A11Y_AI_MODEL: values.model }) }, { autoByDefault: true });
   if (!ai.model) throw new Error(ai.reason);
   console.log(`AI review with ${ai.label}.`);
   for (const file of positionals) {
     const report = await readJson(file);
-    const reviewed = await reviewReport(report, { model: ai.model, label: ai.label, limit: Number(values.limit) });
+    const reviewed = await reviewReport(report, { model: ai.model, label: ai.label, limit: Number(values.limit), concurrency: ai.concurrency });
     await writeJson(file, report);
     const disagreements = (report.checks ?? []).filter((check) => check.aiReview?.assertions?.some(({ conveyed }) => conveyed === false));
     console.log(`${file}: reviewed ${reviewed} speech checks. The AI says ${disagreements.length} miss an expected part of the announcement.`);

@@ -18,6 +18,15 @@ export async function evidenceBundle(entries) {
       }
     }
   }
+  for (const [index, { run, source }] of entries.entries()) {
+    for (const segment of run.focusMap ?? []) {
+      try {
+        zip.file(`maps/run-${index + 1}-focus-map-${segment.segment}.png`, await readScreenshot(source, segment.image));
+      } catch {
+        // A missing map leaves the rest of the bundle intact.
+      }
+    }
+  }
   zip.file("violations.xlsx", await writeViolations("violations.xlsx", entries, { buffer: true, links }));
   return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
 }
