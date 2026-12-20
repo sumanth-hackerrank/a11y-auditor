@@ -10,7 +10,7 @@ AI checks are labeled AI findings, with their evidence and how sure the model wa
 
 | Criterion | Level | Coverage | How | Rules | AI check |
 |---|---|---|---|---|---|
-| 1.1.1 Non-text Content | A | Partly automated | Missing, placeholder, and file-name alternatives are found; whether the text fits the image is judged. | `sr-decorative-alt`, `sr-css-image`, `sr-placeholder-alt`, `sr-redundant-image-name`, `sr-exposed-svg`, `sr-image-not-read`, `image-alt`, `input-image-alt`, `role-img-alt`, `svg-img-alt`, `object-alt` | ai-alt-text: not measured yet, AI-assisted, needs review |
+| 1.1.1 Non-text Content | A | Partly automated | Missing, placeholder, and file-name alternatives are found; whether the text fits the image is judged. | `sr-decorative-alt`, `sr-css-image`, `sr-placeholder-alt`, `sr-redundant-image-name`, `sr-exposed-svg`, `sr-image-not-read`, `image-alt`, `input-image-alt`, `role-img-alt`, `svg-img-alt`, `object-alt` | ai-alt-text: 40% of 10 cases, AI-assisted, needs review |
 | 1.2.1 Audio-only and Video-only (Prerecorded) | A | Needs judgment | Whether a transcript or alternative matches the media needs a person. | none | none |
 | 1.2.2 Captions (Prerecorded) | A | Partly automated | A video without a captions track is found; whether captions are complete and accurate needs a person. | `video-caption` | none |
 | 1.2.3 Audio Description or Media Alternative (Prerecorded) | A | Needs judgment | Needs a person to watch the video. | none | none |
@@ -39,9 +39,9 @@ AI checks are labeled AI findings, with their evidence and how sure the model wa
 | 2.4.1 Bypass Blocks | A | Fully automated | A skip link must really move focus, or a main landmark must exist. | `sr-no-bypass`, `kb-skip-link`, `bypass`, `region`, `landmark-one-main` | none |
 | 2.4.2 Page Titled | A | Partly automated | Missing and default titles are found; whether a title describes the page needs a person. | `sr-default-title`, `document-title` | none |
 | 2.4.3 Focus Order | A | Partly automated | Focus order against the layout, positive tabindex, dialogs that take and return focus, single-page app changes, and focus order baselines. | `sr-dialog-focus`, `kb-focus-return`, `kb-focus-escapes`, `kb-focus-lost`, `kb-first-focus`, `kb-focus-order`, `kb-static-stop`, `kb-reflow-order`, `sr-route-focus` | none |
-| 2.4.4 Link Purpose (In Context) | A | Partly automated | Links with the same name and different destinations are found; whether a name says where it goes is judged. | `nav-ambiguous-links`, `sr-link-purpose` | ai-link-purpose: not measured yet, AI-assisted, needs review |
+| 2.4.4 Link Purpose (In Context) | A | Partly automated | Links with the same name and different destinations are found; whether a name says where it goes is judged. | `nav-ambiguous-links`, `sr-link-purpose` | ai-link-purpose: 67% of 21 cases, AI-assisted, needs review |
 | 2.4.5 Multiple Ways | AA | Needs judgment | Needs a person to look at the whole site. | none | none |
-| 2.4.6 Headings and Labels | AA | Needs judgment | Whether headings and labels describe their content is judged. | `sr-vague-name`, `sr-repeated-name`, `sr-repeated-heading`, `sr-heading-name` | ai-heading-descriptive: not measured yet, AI-assisted, needs review; ai-label-descriptive: not measured yet, AI-assisted, needs review |
+| 2.4.6 Headings and Labels | AA | Needs judgment | Whether headings and labels describe their content is judged. | `sr-vague-name`, `sr-repeated-name`, `sr-repeated-heading`, `sr-heading-name` | ai-heading-descriptive: 92% of 12 cases, AI-assisted, needs review; ai-label-descriptive: 80% of 15 cases, AI-assisted, needs review |
 | 2.4.7 Focus Visible | AA | Fully automated | Each Tab stop is captured with and without focus, also in forced colors. | `kb-no-indicator`, `kb-no-indicator-forced-colors`, `kb-focus-hidden` | none |
 | 2.4.11 Focus Not Obscured (Minimum) | AA | Partly automated | Focus covered by fixed content or left out of view is found. | `kb-focus-covered` | none |
 | 2.5.1 Pointer Gestures | A | Needs judgment | Needs a person. | none | none |
@@ -58,7 +58,7 @@ AI checks are labeled AI findings, with their evidence and how sure the model wa
 | 3.2.4 Consistent Identification | AA | Needs judgment | Needs a person to compare pages. | none | none |
 | 3.2.6 Consistent Help | A | Needs judgment | Needs a person to compare pages. | none | none |
 | 3.3.1 Error Identification | A | Partly automated | Forms are sent empty: errors must be announced, name the field, and be tied to it. | `sr-error-not-identified`, `sr-error-not-associated`, `sr-error-not-linked` | none |
-| 3.3.2 Labels or Instructions | A | Partly automated | Missing labels, unlinked hints, and unexposed required fields are found; whether a label is clear is judged. | `sr-hint-not-linked`, `sr-required-state`, `label`, `select-name` | ai-label-descriptive: not measured yet, AI-assisted, needs review |
+| 3.3.2 Labels or Instructions | A | Partly automated | Missing labels, unlinked hints, and unexposed required fields are found; whether a label is clear is judged. | `sr-hint-not-linked`, `sr-required-state`, `label`, `select-name` | ai-label-descriptive: 80% of 15 cases, AI-assisted, needs review |
 | 3.3.3 Error Suggestion | AA | Needs judgment | Needs a person. | none | none |
 | 3.3.4 Error Prevention (Legal, Financial, Data) | AA | Needs judgment | Needs a person. | none | none |
 | 3.3.7 Redundant Entry | A | Needs judgment | Needs a person. | none | none |
