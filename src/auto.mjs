@@ -4,7 +4,8 @@ import { parseArgs } from "node:util";
 import { chromium } from "playwright";
 import { grantPermissions, mediaArguments } from "./consent.mjs";
 import { findPages } from "./crawl.mjs";
-import { exploreOptions, judgmentModels, requireTestSite, scanState } from "./discover.mjs";
+import { exploreOptions, judgmentModels, pageSite, requireTestSite, scanState } from "./discover.mjs";
+import { addSiteFindings, siteFindings } from "./site-checks.mjs";
 import { redactEvidence } from "./evidence.mjs";
 import { readJson, supportedUrl, writeJson } from "./files.mjs";
 import { readThrough } from "./reading-order.mjs";
@@ -165,6 +166,10 @@ async function main() {
       console.log(`${spoken[index].case}: ${spoken[index].result}`);
     }
   }
+
+  // Compare the pages with each other: one control named differently on two pages, or two pages with one title.
+  const usable = runs.filter((run) => run.result !== "blocked" && pageSite(run));
+  addSiteFindings(runs, siteFindings(usable.map((run) => ({ ...pageSite(run), case: run.case }))));
 
   const [previous, approved] = [await load(observedFile), await load(approvedFile)];
   const observed = { schemaVersion: 1, at: new Date().toISOString(), site: kept(url.origin), role, pages: {} };

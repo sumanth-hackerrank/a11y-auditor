@@ -5,6 +5,12 @@ import { waitForQuietDom, watchStatusMessages } from "./speech-scan.mjs";
 // Controls whose names suggest a lasting effect or consent are never activated.
 const unsafeName = "\\b(?:delete|remove|discard|clear|reset|end|leave|quit|exit|finish|submit|send|post|publish|share|save|sign|log ?(?:in|out)|pay|buy|purchase|order|book|checkout|confirm|accept|agree|allow|ok|okay|approve|reject|decline|invite|call|start|join|record|subscribe|unsubscribe|continue|next|download|upload|run)\\b";
 const triggerLimit = 30;
+// A message that disappears sooner than this is reported (A11Y_MESSAGE_SECONDS, default 5).
+export const messageSeconds = (env = process.env) => {
+  const value = Number(env.A11Y_MESSAGE_SECONDS ?? 5);
+  if (!Number.isFinite(value) || value < 1 || value > 60) throw new Error("A11Y_MESSAGE_SECONDS must be a number of seconds from 1 to 60.");
+  return value;
+};
 
 // Serialized into the page, so helpers stay inside. Returns the elements of one kind in DOM order.
 function candidates({ kind, unsafe, wide }) {
@@ -217,7 +223,7 @@ async function readMessage(trigger) {
   if (!message) return null;
   const active = document.activeElement;
   return {
-    message, text: message.innerText.replace(/\s+/g, " ").trim().slice(0, 120),
+    message, seenAt: performance.now(), text: message.innerText.replace(/\s+/g, " ").trim().slice(0, 120),
     announced: Boolean(message.closest(live) || message.querySelector(live)), focusMoved: message.contains(active),
   };
 }
@@ -331,6 +337,74 @@ async function checkHoverRows(page, report) {
       return false;
     }, visible);
     if (!works) await report("kb-hover-only", element, `"${described}" appears when the mouse is over this row, but not when the row has keyboard focus.`);
+  }
+  return checked;
+}
+
+// Tooltips: one shown on mouse hover must also show on keyboard focus (WCAG 1.4.13), and be linked to its
+// control so a screen reader reads it there.
+async function checkTooltips(page, report) {
+  const triggers = await page.evaluateHandle(() => [...document.querySelectorAll("[data-tooltip],[data-tippy-content],[data-bs-toggle=tooltip],[data-toggle=tooltip],[data-tip],[class*=tooltip i]:not([role=tooltip]),[aria-describedby]")]
+    .filter((element) => element.checkVisibility() && element.getBoundingClientRect().width > 0 && !element.closest("[role=tooltip]"))
+    .slice(0, 10));
+  const visible = "(item) => item.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && item.getBoundingClientRect().width > 1";
+  let checked = 0;
+  for (const handle of (await triggers.getProperties()).values()) {
+    const trigger = handle.asElement();
+    if (!trigger) continue;
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.evaluate((source) => {
+      const shown = new Function(`return ${source}`)();
+      window.__tipBefore = new Set([...document.querySelectorAll("body *")].filter(shown));
+    }, visible);
+    const find = () => trigger.evaluateHandle(async (node, source) => {
+      const shown = new Function(`return ${source}`)();
+      const end = performance.now() + 600;
+      do {
+        const tip = [...document.querySelectorAll("[role=tooltip],[class*=tooltip i],[class*=tippy i],[class*=popover i]")]
+          .find((item) => shown(item) && !window.__tipBefore.has(item) && !node.contains(item) && !item.contains(node) && item.innerText.trim());
+        if (tip) return tip;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      } while (performance.now() < end);
+      return null;
+    }, visible);
+    if (!await trigger.hover({ timeout: 1000 }).then(() => true, () => false)) continue;
+    const onHover = (await find()).asElement();
+    if (!onHover) continue;
+    checked++;
+    const text = (await onHover.evaluate((item) => item.innerText.replace(/\s+/g, " ").trim())).slice(0, 80);
+    const label = await trigger.evaluate((node) => (node.getAttribute("aria-label") || node.innerText || node.title || "a control").replace(/\s+/g, " ").trim().slice(0, 60));
+    await page.mouse.move(0, 0);
+    await onHover.evaluate(async (item) => {
+      for (const end = performance.now() + 800; performance.now() < end && item.isConnected && item.checkVisibility();) await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    await page.evaluate((source) => {
+      const shown = new Function(`return ${source}`)();
+      window.__tipBefore = new Set([...document.querySelectorAll("body *")].filter(shown));
+    }, visible);
+    const focused = await trigger.evaluate((node) => {
+      // The trigger, or the first focusable element inside it, as Tab would reach it.
+      const target = node.tabIndex >= 0 ? node : node.querySelector("a[href],button,input,select,textarea,[tabindex]:not([tabindex^='-'])");
+      target?.focus();
+      return Boolean(target) && document.activeElement === target;
+    });
+    const onFocus = focused ? (await find()).asElement() : null;
+    if (!onFocus) {
+      await report("kb-tooltip-focus", trigger, focused
+        ? `The tooltip "${text}" appears when the mouse is over "${label}", but not when it has keyboard focus.`
+        : `The tooltip "${text}" appears when the mouse is over "${label}", which cannot take keyboard focus.`);
+    }
+    const tip = onFocus ?? onHover;
+    const linked = await trigger.evaluate((node, item) => {
+      const target = node.tabIndex >= 0 ? node : node.querySelector("a[href],button,input,select,textarea,[tabindex]:not([tabindex^='-'])") ?? node;
+      const ids = `${target.getAttribute("aria-describedby") ?? ""} ${target.getAttribute("aria-labelledby") ?? ""}`.split(/\s+/).filter(Boolean);
+      const said = `${target.getAttribute("aria-label") ?? ""} ${target.title ?? ""}`.toLowerCase();
+      return ids.some((id) => { const referenced = document.getElementById(id); return referenced && (referenced === item || referenced.contains(item) || item.contains(referenced)); })
+        || (item.innerText.trim() && said.includes(item.innerText.trim().toLowerCase()));
+    }, tip).catch(() => true);
+    if (!linked) await report("sr-tooltip-not-linked", trigger, `The tooltip "${text}" on "${label}" is not referenced by aria-describedby, so a screen reader does not read it with the control.`);
+    await page.evaluate(() => document.activeElement?.blur());
   }
   return checked;
 }
@@ -451,6 +525,8 @@ export async function probeInteractions(browser, { url, ready, submitForms, reco
     await open();
     await checkHoverRows(page, report);
     await open();
+    await checkTooltips(page, report);
+    await open();
     for (const key of ["j", "k", "s", "/", "?", "n"]) {
       await page.evaluate(remember);
       await page.evaluate(() => document.activeElement?.blur());
@@ -470,6 +546,29 @@ export async function probeInteractions(browser, { url, ready, submitForms, reco
         await open();
       }
     }
+    // Keys screen readers keep for themselves: VoiceOver uses Control+Option (Control+Alt) with most keys, and
+    // NVDA uses Control+Alt with the arrows to move through tables. A page shortcut on them cannot be reached.
+    const readerKeys = { "Control+Alt+a": "VoiceOver's read all (VO+A)", "Control+Alt+u": "VoiceOver's rotor (VO+U)", "Control+Alt+h": "VoiceOver's help (VO+H)",
+      "Control+Alt+Space": "VoiceOver's activate (VO+Space)", "Control+Alt+ArrowRight": "VoiceOver's next item and NVDA's next table column", "Control+Alt+ArrowDown": "NVDA's next table row" };
+    for (const [key, used] of Object.entries(readerKeys)) {
+      await page.evaluate(remember);
+      await page.evaluate(() => document.activeElement?.blur());
+      const before = page.url();
+      await page.keyboard.press(key);
+      const reaction = await page.evaluate(async () => {
+        for (const end = performance.now() + 200; performance.now() < end;) {
+          const active = document.activeElement;
+          if (active && active !== document.body) return `moved focus to ${active.localName}${active.id ? `#${active.id}` : ""}`;
+          if ([...document.querySelectorAll("dialog,[role=dialog]")].some((item) => item.checkVisibility() && !window.__visibleBefore.has(item))) return "opened a dialog";
+          await new Promise((resolve) => setTimeout(resolve, 30));
+        }
+        return null;
+      });
+      if (reaction || page.url() !== before) {
+        await report("kb-sr-shortcut", await page.$("body"), `Pressing ${key.replaceAll("Alt", "Alt (Option)")} on the page ${reaction ?? "changed the address"}. That is ${used}, so screen reader users cannot reach this shortcut.`);
+        await open();
+      }
+    }
     const total = await count(page, "triggers", wide);
     stats.untried = Math.max(0, total - triggerLimit);
     const reported = new Set();
@@ -479,6 +578,7 @@ export async function probeInteractions(browser, { url, ready, submitForms, reco
       const trigger = await pick(page, "triggers", index, wide);
       if (!trigger) continue;
       const before = page.url();
+      const titleBefore = await page.title();
       await page.evaluate(remember);
       names.set(index, `"${await trigger.evaluate((element) => (element.getAttribute("aria-label") || element.innerText || element.title || "unnamed").replace(/\s+/g, " ").trim().slice(0, 60))}"`);
       const look = await trigger.evaluate(controlState);
@@ -538,6 +638,9 @@ export async function probeInteractions(browser, { url, ready, submitForms, reco
           return onContent || told || shadowTold;
         });
         if (!landed) await report("sr-route-focus", trigger, `${names.get(index)} changed the page to ${new URL(page.url()).pathname} without loading a new page, but focus did not move to the new content and nothing was announced.`);
+        // Give the app a moment to set the new title, as frameworks do after rendering.
+        const titleAfter = await page.evaluate(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); return document.title; });
+        if (titleAfter === titleBefore) await report("sr-route-title", trigger, `${names.get(index)} changed the page to ${new URL(page.url()).pathname} without loading a new page, but the title stayed ${JSON.stringify(titleBefore)}.`);
       }
       // A message such as a toast must reach a screen reader too: a live region, or focus moved to it.
       // Revealed content only rules this out when it is a panel with controls, not a toast.
@@ -548,6 +651,19 @@ export async function probeInteractions(browser, { url, ready, submitForms, reco
         const note = await shown.evaluate((found) => found && { text: found.text, announced: found.announced, focusMoved: found.focusMoved });
         if (note && !note.announced && !note.focusMoved) {
           await report("sr-message-silent", (await shown.getProperty("message")).asElement(), `${names.get(index)} shows "${note.text}", but it is not in a live region, so a screen reader does not announce it.`);
+        }
+        if (note && !note.focusMoved) {
+          // How long the message stays. People who read slowly, or use a magnifier, need time to find it.
+          const seconds = await shown.evaluate(async (found, limit) => {
+            const start = found.seenAt;
+            const gone = () => !found.message.isConnected || !found.message.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+            while (performance.now() - start < limit * 1000) {
+              if (gone()) return (performance.now() - start) / 1000;
+              await new Promise((resolve) => setTimeout(resolve, 100));
+            }
+            return null;
+          }, messageSeconds());
+          if (seconds !== null) await report("sr-message-brief", trigger, `${names.get(index)} shows "${note.text}", which disappears after about ${Math.max(1, Math.round(seconds))} seconds.`);
         } else if (!note) {
           const changed = await page.evaluateHandle(readChange, trigger);
           const facts = await changed.evaluate((found) => found && { text: found.text });

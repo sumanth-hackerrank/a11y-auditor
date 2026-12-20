@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Practice: app pages that keep one title</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;margin:0;color:#111;background:#fff}main,header,footer,nav{padding:1rem 2rem}a{color:#0645ad}button,input{font:inherit}:focus-visible{outline:3px solid #0645ad;outline-offset:2px}</style>
+</head>
+<body>
+<nav aria-label="Main"><a href="/spa-title.html" data-page="interviews">Interviews</a> <a href="/spa-title/scorecards" data-page="scorecards">Scorecards</a></nav>
+<main id="view"><h1 tabindex="-1">Interviews</h1><p>Your interviews this week.</p></main>
+<script>
+const pages={interviews:'<h1 tabindex="-1">Interviews</h1><p>Your interviews this week.</p>',scorecards:'<h1 tabindex="-1">Scorecards</h1><p>Scores from finished interviews.</p>'};
+for(const link of document.querySelectorAll("[data-page]"))link.addEventListener("click",(e)=>{e.preventDefault();history.pushState({},"",link.getAttribute("href"));const view=document.getElementById("view");view.innerHTML=pages[link.dataset.page];view.querySelector("h1").focus();});
+</script>
+</body>
+</html>

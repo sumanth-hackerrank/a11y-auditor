@@ -227,6 +227,45 @@
           "sr-voice-control-name"
         ]
       ]
+    },
+    {
+      "page": "brief-toast.html",
+      "bug": "A saved message disappears after two seconds",
+      "expect": [
+        [
+          "sr-message-brief"
+        ]
+      ]
+    },
+    {
+      "page": "spa-title.html",
+      "bug": "An app page change moves focus but keeps the old title",
+      "expect": [
+        [
+          "sr-route-title"
+        ]
+      ]
+    },
+    {
+      "page": "tooltip-hover-only.html",
+      "bug": "A tooltip opens on mouse hover only, and is not linked to its control",
+      "expect": [
+        [
+          "kb-tooltip-focus"
+        ],
+        [
+          "sr-tooltip-not-linked"
+        ]
+      ]
+    },
+    {
+      "page": "reader-shortcut.html",
+      "bug": "A page shortcut uses Control+Option+U, which VoiceOver keeps for its rotor",
+      "expect": [
+        [
+          "kb-sr-shortcut"
+        ]
+      ]
     }
   ]
 }

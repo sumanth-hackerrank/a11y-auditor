@@ -11,7 +11,7 @@ Back to the [feature index](README.md).
 **How it is implemented**
 
 - `scanPage()` runs the screen reader rules first (`scanSpeech()` in `src/speech-scan.mjs`), because axe and screenshots can scroll or change the page. It then injects `axe.source` and runs `axe.run(document)` with all result types. Violations become failures (best-practice ones become advisories), and axe's "incomplete" results go into the Needs review list.
-- The screen reader rules (`src/speech-scan.mjs`, rule texts in `src/speech-rules.mjs`, 59 `sr-*` rules) run as plain JavaScript in the page and use axe's own accessible name and role code, so names match what axe computes.
+- The screen reader rules (`src/speech-scan.mjs`, rule texts in `src/speech-rules.mjs`, 74 `sr-*` rules) run as plain JavaScript in the page and use axe's own accessible name and role code, so names match what axe computes.
 - **ACT gate.** `src/act-gate.mjs` maps seven ACT rules to the auditor's rules (`actMap`), serves each ACT test case locally, scans it with the same `scanState()`, and counts catches, misses, and false alarms (`actScores()`). `actGate()` fails the run when a rule drops below `act-thresholds.json`. CI runs it in the `act` job of the accuracy workflow, with the ACT rules repository pinned to one commit.
 
 **What it uses.** `axe-core` 4.14, Playwright with Chromium, the `w3c/wcag-act-rules` test cases.
@@ -231,3 +231,34 @@ Back to the [feature index](README.md).
 
 - Install veraPDF in the CI jobs (it is a Java tool with a headless installer) so linked PDFs are checked there too.
 - Make the per-page limit configurable.
+
+## 11. Screen reader topics from the team's KT sessions
+
+**What it does.** Adds a check for each screen reader topic in the KT sessions (`docs/a11y-kt-sessions`) that the auditor did not check, or checked only in part. Most of these findings are Needs review: they point a person at the right place, and the person decides.
+
+| Topic (KT session) | Rule | What is found | What still needs a person |
+| --- | --- | --- | --- |
+| Placeholder as the only label (5, 6, 13) | `sr-placeholder-label` | A text field whose only visible label is its placeholder: no `<label>`, no `aria-labelledby` text, and no short text just before it. | The team's rule accepts an icon that makes the purpose clear, so a search box with a magnifier icon can pass. |
+| Struck-through text (7, 13) | `sr-strikethrough` | Text struck through with CSS only, outside `<del>`, `<s>`, or `<strike>`, with no hidden words and no nearby word such as "was" or "old". | Whether the strike carries meaning. |
+| Who wrote a message, and what a reply answers (13) | `sr-layout-relation` | Three or more stacked siblings placed on two sides (chat bubbles) or indented by different amounts (replies), where the text does not say who wrote each one, such as "Ana:", or that it is a reply. | Whether the layout carries that meaning at all. |
+| Images of text (2, 13) | `sr-image-of-text` | An image that is the only content of a heading, link, button, or label, with two or more words of alt text. Logo links home are skipped. | Whether the image really shows text, and whether the text must look that way. Other images of text are not found. |
+| Carousels and tickers without a pause button (4) | `sr-moving-no-pause` | An animation running longer than five seconds on text or pictures, or a carousel set to play by itself (`data-bs-ride`, `data-ride`, `data-autoplay`), with no Pause, Stop, or Play control next to it. | Movement driven by scripts that is not a CSS animation and has no autoplay attribute. |
+| Messages that vanish too soon (4, 5) | `sr-message-brief` | In the interaction check, a message that appears after a press and disappears within `A11Y_MESSAGE_SECONDS` seconds (default 5). | Whether the information is also available somewhere else, which the axe Auditor counts as a pass. |
+| Same control named differently on different pages (6) | `sr-inconsistent-name` | In `auto`, a link to one address, or a control with one `id` or `data-testid`, that has no name in common on two pages. Counts in names are ignored. | Controls with no shared address or id. |
+| Badges and coloured dots (5, 13) | `sr-silent-indicator` | A small round coloured dot inside a control whose name and state say nothing about it, or a count badge whose control name does not say what the number counts. | Indicators outside controls, and whether a name that mentions the dot is clear. |
+| Alt text quality (1) | `sr-alt-redundant` (advisory) | Alt text that starts with "image of" or "picture of", or repeats the figure's caption. | Whether the alt text fits the image. The AI alt-text check stays advisory. |
+| Link purpose in context (4, 13) | `sr-link-no-context` (failure) | A vague link ("read more", "here") with no words around it in its sentence, list item, or table cell, and no description. Vague links with context stay `sr-link-purpose`, Needs review, with the context quoted. | Whether that context says where the link goes. |
+| Page titles (4, 13) | `sr-route-title`, `sr-repeated-title` | An app page change that keeps the old title, and, in `auto`, one title on two addresses whose main headings differ. | Whether a title describes its page. |
+| Tooltips (3, 6) | `kb-tooltip-focus`, `sr-tooltip-not-linked` | In the interaction check, a tooltip that appears on hover but not on keyboard focus, or that the control does not reference with `aria-describedby`; in the markup scan, a visible `role="tooltip"` that nothing references. | Native `title` tooltips are not checked. |
+| Shortcuts on screen reader keys (3) | `kb-sr-shortcut`, `kb-shortcut` | The interaction check presses Control+Option (Alt) with A, U, H, Space, Right Arrow, and Down Arrow. A page that reacts has a shortcut that VoiceOver or NVDA keeps for itself. Access keys are reported with the VoiceOver command they collide with on a Mac, and with Alt+D, E, or F on Windows. | Other key combinations, and screen reader settings that change the keys. |
+| Charts (10) | `sr-chart-data` | A canvas larger than 100 by 60 pixels with no name and no fallback content, and an SVG chart from a known chart library with no table or data description near it. | Whether the name and table give all the values. |
+| Captions (1, 10) | `sr-captions-incomplete` | A captions file that cannot be loaded, is empty, ends before 70% of the video, or shows captions for less than 30% of it. | Whether the captions are accurate and in time with the speech. That still needs a person to watch the video. |
+
+**How it is implemented.** The markup checks are in `collect()` in `src/speech-scan.mjs`. The interaction checks are in `src/interact.mjs`: `checkTooltips()`, the screen reader key presses after the single-key shortcuts, and the message timing and title check after each press. Captions are read by `src/media-check.mjs`, and pages are compared by `src/site-checks.mjs` once `auto` has scanned them all, so those two findings have no screenshot. Each markup rule has a faulty and a corrected example in `test/verify-speech.mjs`. The interaction rules have planted bugs on the practice site (`brief-toast.html`, `spa-title.html`, `tooltip-hover-only.html`, `reader-shortcut.html`). The page comparison and captions rules have unit tests (`test/site-checks.test.mjs`, `test/media-check.test.mjs`).
+
+**Limitations**
+
+- These checks are proven on planted bugs and small examples, not yet on real sites, so expect some false alarms. That is why most are Needs review.
+- The comparison between pages runs only in `auto`, which scans several pages. `discover` scans one page.
+- Captions are read only from `<track>` files of `<video>` elements on the page. Players embedded from another site, such as YouTube, are not checked.
+- A captions file that cannot be downloaded without signing in is reported as not loaded.

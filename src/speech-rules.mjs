@@ -41,6 +41,14 @@ export const speechCheckpoints = {
   "4.1.2.a": { title: "Name, Role, Value", page: 143, slug: "name-role-value", at: "required" },
   "4.1.2.b": { title: "Custom Controls", page: 145, slug: "name-role-value", at: "required" },
   "4.1.3.a": { title: "Status Messages", page: 148, slug: "status-messages", at: "required" },
+  // Checkpoints added for the team's KT sessions. Their axe Auditor page numbers are not recorded here.
+  "1.2.2": { title: "Captions (Prerecorded)", slug: "captions-prerecorded", extra: true, listed: true, level: "A" },
+  "1.4.5": { title: "Images of Text", slug: "images-of-text", extra: true, listed: true, level: "AA" },
+  "1.4.13": { title: "Content on Hover or Focus", slug: "content-on-hover-or-focus", extra: true, listed: true, level: "AA" },
+  "2.2.1": { title: "Timing Adjustable", slug: "timing-adjustable", extra: true, listed: true, level: "A" },
+  "2.2.2": { title: "Pause, Stop, Hide", slug: "pause-stop-hide", extra: true, listed: true, level: "A" },
+  "3.2.4": { title: "Consistent Identification", slug: "consistent-identification", extra: true, listed: true, level: "AA" },
+  "3.3.2.a": { title: "Visible Labels", slug: "labels-or-instructions", extra: true, listed: true, level: "A" },
 };
 
 const axeCheckpoints = {
@@ -494,13 +502,99 @@ export const speechRules = {
     fix: ["Keep the live region in the page from load and change only its text."],
     verify: ["Repeat the action several times in NVDA and VoiceOver. The message is announced every time."],
   },
+  // Added for the screen reader topics of the team's KT sessions.
+  "sr-placeholder-label": {
+    checkpoint: "3.3.2.a", result: "needs-review", severity: "Moderate", help: "A field is labelled only by its placeholder.",
+    fix: ["Add a visible label that stays when someone types, with <label for> or aria-labelledby.", "Keep the placeholder for an example value, not for the field's name."],
+    verify: ["Type in the field. Its label is still on screen, and the screen reader announces it when the field gets focus."],
+  },
+  "sr-strikethrough": {
+    checkpoint: "1.3.1.a", result: "needs-review", severity: "Moderate", help: "Struck-through text is marked only by its styling.",
+    fix: ["Use <del> or <s> for removed text, and say so in words, for example visually hidden text \"was\" before an old price."],
+    verify: ["Read the text with a screen reader. It is clear which value is removed or out of date."],
+  },
+  "sr-layout-relation": {
+    checkpoint: "1.3.1.a", result: "needs-review", severity: "Serious", help: "Who wrote a message, or what a reply answers, is shown only by layout.",
+    fix: ["Start each chat message with its sender, visibly or in visually hidden text, such as \"Priya:\".", "Nest replies in lists or articles under the comment they answer, or say \"Reply to Priya\" in text."],
+    verify: ["Read the messages with a screen reader. Each one says who wrote it, or which comment it answers."],
+  },
+  "sr-image-of-text": {
+    checkpoint: "1.4.5", result: "needs-review", severity: "Moderate", help: "An image may show text that could be real text.",
+    fix: ["Use real text styled with CSS.", "Logos, and text that must look a certain way, are allowed. They still need alt text with the same words."],
+    verify: ["Select the words with the mouse, or zoom to 200%. Real text can be selected and stays sharp."],
+  },
+  "sr-moving-no-pause": {
+    checkpoint: "2.2.2", result: "needs-review", severity: "Serious", help: "Content moves for more than five seconds with no way to pause it.",
+    fix: ["Add a Pause button (and Play) next to the moving content, reachable by keyboard and named, for example \"Pause news ticker\".", "Or stop the movement after five seconds."],
+    verify: ["Tab to the pause control and press Enter. The movement stops, and the screen reader announces the button's new state."],
+  },
+  "sr-silent-indicator": {
+    checkpoint: "1.3.1.a", result: "needs-review", severity: "Moderate", help: "A badge or coloured dot may not be conveyed to screen readers.",
+    fix: ["Put what the dot or count means into the control's name, value, or description, for example \"Help, 1 unread notification\" or \"Filters, 2 applied\"."],
+    verify: ["Focus the control with a screen reader. What the dot or the number means is announced."],
+  },
+  "sr-tooltip-not-linked": {
+    checkpoint: "1.3.1.a", result: "needs-review", severity: "Moderate", help: "A tooltip is not linked to the control it describes.",
+    fix: ["Give the tooltip role=\"tooltip\" and an id, and reference it from the control with aria-describedby."],
+    verify: ["Focus the control with a screen reader. The tooltip text is read after its name."],
+  },
+  "kb-tooltip-focus": {
+    checkpoint: "1.4.13", result: "needs-review", severity: "Serious", help: "A tooltip appears on mouse hover but not on keyboard focus.",
+    fix: ["Make the trigger focusable (a button, or tabindex=\"0\"), and show the tooltip on :focus as well as on hover."],
+    verify: ["Press Tab to the trigger. The tooltip appears, stays while focus is there, and Escape closes it."],
+  },
+  "kb-sr-shortcut": {
+    checkpoint: "2.1.1.b", result: "needs-review", severity: "Serious", help: "A page shortcut uses keys that screen readers use.",
+    fix: ["Choose another combination. VoiceOver uses Control+Option with most keys, and NVDA uses Control+Alt with the arrow keys to move through tables."],
+    verify: ["Turn on VoiceOver and NVDA and press the shortcut. The page's action still runs, and the screen reader command still works."],
+  },
+  "sr-chart-data": {
+    checkpoint: "1.1.1.b", result: "needs-review", severity: "Serious", help: "A chart's data may not reach screen readers.",
+    fix: ["Give the chart a name that says what it shows, and the data in text or a table next to it.", "For Highcharts, turn on its accessibility module."],
+    verify: ["Move to the chart with a screen reader. Its title and its values can be read."],
+  },
+  "sr-alt-redundant": {
+    checkpoint: "1.1.1.b", result: "advisory", severity: "Minor", help: "The alternative text repeats words the screen reader already says.",
+    fix: ["Drop \"image of\" or \"picture of\": the screen reader already says it is an image.", "If a caption next to the image says the same, use alt=\"\" or describe something the caption does not."],
+    verify: ["Read the image with a screen reader. Nothing is said twice."],
+  },
+  "sr-link-no-context": {
+    checkpoint: "2.4.4.a", result: "fail", severity: "Serious", help: "A vague link has no context that explains where it goes.",
+    fix: ["Write link text that names the destination, such as \"Read more about the office opening\".", "Or put the link in a sentence, list item, or table cell that explains it, or reference that text with aria-describedby."],
+    verify: ["Read the link with its sentence, list item, or table cell. The destination is clear."],
+  },
+  "sr-message-brief": {
+    checkpoint: "2.2.1", result: "needs-review", severity: "Serious", help: "A message disappears before people can read it.",
+    fix: ["Keep the message until it is closed, or until the person moves on.", "Also put it in a live region (role=\"status\") so screen readers announce it."],
+    verify: ["Do the action with a screen reader on, and wait. The message is announced and stays long enough to read."],
+  },
+  "sr-route-title": {
+    checkpoint: "2.4.2.a", result: "needs-review", severity: "Moderate", help: "The page title did not change with the app's page.",
+    fix: ["Set document.title on each route change, naming the view first, for example \"Scorecards - Interviews | Acme\"."],
+    verify: ["Follow the link with a screen reader. The new title is read, and the browser tab shows it."],
+  },
+  "sr-repeated-title": {
+    checkpoint: "2.4.2.a", result: "needs-review", severity: "Moderate", help: "Different pages share one title.",
+    fix: ["Give each page a title that names its own view, for example \"Scorecards - Interviews | Acme\"."],
+    verify: ["Open each page. The browser tab, and the first thing the screen reader reads, names that page."],
+  },
+  "sr-inconsistent-name": {
+    checkpoint: "3.2.4", result: "needs-review", severity: "Minor", help: "The same link or control has different names on different pages.",
+    fix: ["Use one name for a control that does the same thing on every page."],
+    verify: ["Compare the control on each page with a screen reader. It is announced the same way."],
+  },
+  "sr-captions-incomplete": {
+    checkpoint: "1.2.2", result: "needs-review", severity: "Serious", help: "The captions file may be missing, empty, or cover only part of the video.",
+    fix: ["Provide a captions file that covers all of the speech and the important sounds."],
+    verify: ["Play the video with captions on. They cover the whole video, in time with the speech. Whether they are accurate still needs a person."],
+  },
 };
 
 export function speechRule(id, checkpoint = speechRules[id].checkpoint) {
   const { help, severity } = speechRules[id];
-  const { title, slug, page, level } = speechCheckpoints[checkpoint];
+  const { title, slug, page, level, listed } = speechCheckpoints[checkpoint];
   return {
-    id, description: `${checkpoint} ${title}. ${page ? `Guideline page ${page}` : `WCAG Level ${level}, outside the Deque checklist`}.`, help, url: understanding(slug), severity,
+    id, description: `${checkpoint} ${title}. ${page ? `Guideline page ${page}` : listed ? `WCAG Level ${level}` : `WCAG Level ${level}, outside the Deque checklist`}.`, help, url: understanding(slug), severity,
     tags: ["screen-reader", checkpoint, `wcag${checkpoint.split(".").slice(0, 3).join("")}`, ...(speechRules[id].ai ? ["ai-finding"] : [])],
   };
 }

@@ -207,10 +207,23 @@ function collect() {
     const address = element.getAttribute("href");
     return URL.canParse(address, document.baseURI) ? new URL(address, document.baseURI).href : address;
   };
+  // The context that counts for link purpose: the link's sentence, paragraph, list item, or table cell, or a description.
+  const contextOf = (element) => {
+    const block = element.closest("p,li,td,th,dd,figcaption,[role=cell],[role=gridcell],[role=listitem],[role=rowheader],[role=columnheader]");
+    const around = block ? clean(shown(block).replace(shown(element), " ")) : "";
+    const described = (element.getAttribute("aria-describedby") ?? "").split(/\s+/)
+      .map((id) => clean(document.getElementById(id)?.textContent)).join(" ");
+    return clean(`${around} ${described} ${element.title ?? ""}`);
+  };
+  const words = (value) => (value.match(/\p{L}{3,}/gu) ?? []).length;
   for (const [name, group] of groupBy(links.filter(nameOf), nameOf)) {
     const destinations = new Set(group.map(destination));
-    if (vague.test(name)) emit("sr-link-purpose", group, `The link is announced as ${quote(name)}. Check whether its sentence, list item, or cell supplies the purpose.`);
-    else if (destinations.size > 1) emit("sr-link-purpose", group, `${group.length} links named ${quote(name)} lead to ${destinations.size} destinations.`);
+    if (vague.test(name)) {
+      const bare = group.filter((element) => words(contextOf(element)) < 2);
+      const placed = group.filter((element) => !bare.includes(element));
+      if (bare.length) emit("sr-link-no-context", bare, `The link is announced as ${quote(name)}, and nothing in its sentence, list item, or table cell says where it goes.`);
+      if (placed.length) emit("sr-link-purpose", placed, `The link is announced as ${quote(name)}, with the context ${quote(contextOf(placed[0]))}. Check that this context says where it goes.`);
+    } else if (destinations.size > 1) emit("sr-link-purpose", group, `${group.length} links named ${quote(name)} lead to ${destinations.size} destinations.`);
   }
 
   const decorative = [];
@@ -539,6 +552,173 @@ function collect() {
     } else continue;
     reported.push(element);
   }
+  // Checks for the screen reader topics of the team's KT sessions.
+  // A placeholder disappears once someone types, so it cannot be the only visible label.
+  const visuallyLabelled = (field) => {
+    const labels = [...field.labels ?? []].filter(onScreen).map((label) => shown(label)).join(" ");
+    const referenced = (field.getAttribute("aria-labelledby") ?? "").split(/\s+/).map((id) => document.getElementById(id))
+      .filter((item) => item && onScreen(item)).map((item) => shown(item)).join(" ");
+    // Text placed just before the field reads as its label, even when the code does not link them.
+    const before = field.previousElementSibling;
+    const nearby = before && onScreen(before) && !before.matches(controls) && shown(before).length <= 60 ? shown(before) : "";
+    const ownText = [...field.parentElement.childNodes].filter((child) => child.nodeType === Node.TEXT_NODE).map((child) => child.data).join(" ");
+    return squash(`${labels} ${referenced} ${nearby} ${ownText}`).length > 0;
+  };
+  const typed = "input:not([type=submit],[type=button],[type=reset],[type=image],[type=radio],[type=checkbox],[type=range],[type=color],[type=file]),textarea";
+  for (const field of active.filter((element) => element.matches(typed) && clean(element.placeholder) && onScreen(element) && !visuallyLabelled(element))) {
+    emit("sr-placeholder-label", field, `The only visible label is the placeholder ${quote(clean(field.placeholder))}, which disappears once something is typed. An icon next to the field can pass the team's rule; a persistent label is still best.`);
+  }
+
+  // Text struck through by styling alone is read as ordinary text.
+  const explains = /\b(?:was|were|originally|original|old|previous(?:ly)?|before|removed|deleted|crossed out|struck|no longer|regular price|list price|instead of)\b/i;
+  const struck = all("body *").filter((element) => exposed(element) && onScreen(element)
+    && getComputedStyle(element).textDecorationLine.includes("line-through") && !element.closest("del,s,strike")
+    && /[\p{L}\p{N}]/u.test(shown(element)))
+    .filter((element) => !struckParent(element));
+  function struckParent(element) {
+    for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+      if (getComputedStyle(parent).textDecorationLine.includes("line-through")) return true;
+    }
+    return false;
+  }
+  const silentStrikes = struck.filter((element) => {
+    // Visually hidden words inside, or a word around it such as "was", say what the strike means.
+    const hiddenWords = squash(element.textContent) !== squash(shown(element));
+    const around = shown(element.parentElement ?? element);
+    return !hiddenWords && !explains.test(around) && !explains.test(nameOf(element));
+  });
+  if (silentStrikes.length) emit("sr-strikethrough", silentStrikes, `${quote(shown(silentStrikes[0]))}${silentStrikes.length > 1 ? ` and ${silentStrikes.length - 1} more` : ""} ${silentStrikes.length > 1 ? "are" : "is"} struck through by styling only, so a screen reader reads ${silentStrikes.length > 1 ? "them" : "it"} as ordinary text.`);
+
+  // Chat messages told apart only by side, or replies told apart only by indentation.
+  const tellsWho = (element) => /^[^:\n]{1,40}:\s/u.test(shown(element)) || /\b(?:replied|reply to|replying to|in reply|wrote|said)\b/i.test(shown(element))
+    || element.matches("[aria-label],[aria-labelledby],[aria-level],[role=treeitem]")
+    || [...element.querySelectorAll("*")].some((item) => /(?:^|[-_\s])(?:author|sender|user|username|name|byline|from|speaker)(?:$|[-_\s])/i.test(item.getAttribute("class") ?? "") && shown(item));
+  const relations = [];
+  for (const parent of all("body, body *")) {
+    if (parent.children.length < 3 || parent.closest("svg,table,select,pre,code") || relations.length >= 5) continue;
+    const items = [...parent.children].filter((element) => element instanceof HTMLElement && onScreen(element) && exposed(element)
+      && squash(shown(element)).length > 2 && !element.matches(`${controls},${headings}`) && !["fixed", "absolute", "sticky"].includes(getComputedStyle(element).position));
+    for (const group of groupBy(items, (element) => element.localName).values()) {
+      if (group.length < 3) continue;
+      const boxes = group.map((element) => element.getBoundingClientRect());
+      const stacked = boxes.slice(1).every((box, index) => box.top >= boxes[index].bottom - 2);
+      const lefts = [...new Set(boxes.map((box) => Math.round(box.left / 4) * 4))];
+      if (!stacked || lefts.length < 2 || lefts.length > 5 || Math.max(...lefts) - Math.min(...lefts) < 16) continue;
+      const area = parent.getBoundingClientRect();
+      const centred = boxes.every((box) => Math.abs((box.left + box.right) / 2 - (area.left + area.right) / 2) < 4);
+      if (centred || group.every(tellsWho)) continue;
+      const minLeft = Math.min(...boxes.map((box) => box.left));
+      const maxRight = Math.max(...boxes.map((box) => box.right));
+      const sides = boxes.every((box) => box.left - minLeft < 4 || maxRight - box.right < 4) && boxes.some((box) => box.left - minLeft >= 16 && maxRight - box.right < 4)
+        && boxes.every((box) => box.width < area.width * 0.85);
+      relations.push({ group, sides });
+    }
+  }
+  for (const { group, sides } of relations) {
+    emit("sr-layout-relation", group, sides
+      ? `${group.length} messages are placed on two sides, which shows sighted people who wrote each one, but the text does not say who wrote them.`
+      : `${group.length} items are indented by different amounts, which shows replies to sighted people, but the code does not nest them or say what each one answers.`);
+  }
+
+  // Images whose words could be real text. Logos and photos are allowed, so this is for a person to confirm.
+  const textImages = all("img[alt]:not([alt=''])").filter((image) => {
+    if (!exposed(image) || !onScreen(image)) return false;
+    const alt = nameOf(image);
+    if (/\b(?:logo|brand|icon|avatar|photo|photograph|portrait|picture of|image of|screenshot|chart|graph|map|diagram)\b/i.test(alt)) return false;
+    const wordCount = (alt.match(/\p{L}+/gu) ?? []).length;
+    const holder = image.closest(`${headings},a[href],button,label,[role=button],[role=link]`);
+    // The only content of a heading or a control, like a heading drawn as a picture.
+    const alone = holder && !squash(shown(holder)) && all("img", holder).length === 1;
+    // A link home is usually the logo.
+    const home = holder?.matches("a[href]") && (/^(?:\/|\.\/?|#)?$/.test(holder.getAttribute("href").trim()) || (URL.canParse(holder.href) && new URL(holder.href).pathname === "/"));
+    return alone && wordCount >= 2 && !home;
+  });
+  if (textImages.length) emit("sr-image-of-text", textImages, `${textImages.length === 1 ? "An image" : `${textImages.length} images`} with the text ${quote(nameOf(textImages[0]))} may be ${textImages.length === 1 ? "a picture" : "pictures"} of words that could be real text.`);
+
+  // Movement that goes on for more than five seconds needs a way to pause it.
+  const pauses = (root) => [...root.querySelectorAll(controls)].some((element) => /\b(?:pause|stop|play|resume|start)\b/i.test(`${nameOf(element)} ${element.title}`));
+  const pauseNear = (element) => {
+    for (let item = element, depth = 0; item && depth < 4; item = item.parentElement, depth++) if (pauses(item)) return true;
+    return false;
+  };
+  const moving = new Set();
+  for (const animation of document.getAnimations()) {
+    const target = animation.effect?.target;
+    const timing = animation.effect?.getComputedTiming?.();
+    if (!(target instanceof Element) || animation.playState !== "running" || !(timing?.endTime > 5000)) continue;
+    if (!onScreen(target) || !(squash(shown(target)) || target.querySelector("img,svg,video"))) continue;
+    if ([...moving].some((item) => item.contains(target))) continue;
+    moving.add(target);
+  }
+  for (const element of all("[data-bs-ride=carousel],[data-ride=carousel],[data-autoplay]:not([data-autoplay=false]):not([data-autoplay='0'])")) {
+    if (onScreen(element) && ![...moving].some((item) => item.contains(element) || element.contains(item))) moving.add(element);
+  }
+  const unpaused = [...moving].filter((element) => !pauseNear(element));
+  if (unpaused.length) emit("sr-moving-no-pause", unpaused, `${quote(shown(unpaused[0]).slice(0, 60) || "Moving content")} moves for more than five seconds, and no Pause or Stop control was found next to it.`);
+
+  // A coloured dot or a count badge on a control must reach the screen reader too.
+  const meaningful = /\b(?:unread|new|notifications?|messages?|items?|results?|alerts?|updates?|tasks?|comments?|replies|requests?|invites?|selected|applied|active|online|offline|busy|away|status|errors?|warnings?|in (?:cart|basket))\b/i;
+  const described = (element) => (element.getAttribute("aria-describedby") ?? "").split(/\s+/).some((id) => id && clean(document.getElementById(id)?.textContent));
+  const indicators = [];
+  for (const element of all("body *")) {
+    if (!(element instanceof HTMLElement) || !onScreen(element)) continue;
+    const control = element.parentElement?.closest(controls);
+    if (!control || control.matches("[role=radio],[role=checkbox],[role=switch],[role=slider],[role=option],input,select,textarea") || element.closest("li:not([role])")) continue;
+    if (["aria-pressed", "aria-checked", "aria-selected", "aria-current"].some((attribute) => control.hasAttribute(attribute))) continue;
+    const style = getComputedStyle(element);
+    const box = element.getBoundingClientRect();
+    const coloured = style.backgroundColor !== "rgba(0, 0, 0, 0)" && style.backgroundColor !== "transparent";
+    const round = parseFloat(style.borderTopLeftRadius) >= box.width * 0.4 || /\b(?:badge|count|counter|pill|bubble|dot|indicator)\b/i.test(element.className);
+    const ownText = clean([...element.childNodes].filter((child) => child.nodeType === Node.TEXT_NODE).map((child) => child.data).join(" "));
+    const name = nameOf(control);
+    if (!ownText && !element.children.length && coloured && round && box.width >= 4 && box.width <= 16 && Math.abs(box.width - box.height) <= 2) {
+      if (!meaningful.test(name) && !described(control)) indicators.push({ element, control, kind: "dot" });
+    } else if (/^\d{1,3}\+?$/.test(ownText) && (coloured || round) && clean(shown(control)) !== ownText) {
+      const without = clean(name.replace(/\d+\+?/g, " "));
+      const counted = name.includes(ownText.replace("+", "")) && meaningful.test(name);
+      if (!counted && !described(control) && (without.match(/\p{L}+/gu) ?? []).length <= 2) indicators.push({ element, control, kind: "count" });
+    }
+  }
+  for (const { element, control, kind } of indicators.slice(0, 10)) {
+    emit("sr-silent-indicator", control, kind === "dot"
+      ? `${quote(nameOf(control) || "A control")} shows a coloured dot, but its name and state do not say what the dot means.`
+      : `${quote(nameOf(control) || "A control")} shows the count ${quote(shown(element))}, but its name does not say what the number counts.`);
+  }
+
+  // A tooltip on screen must be linked to the control it describes, or a screen reader never reads it with that control.
+  const referenced = new Set(all("[aria-describedby],[aria-labelledby]").flatMap((element) =>
+    `${element.getAttribute("aria-describedby") ?? ""} ${element.getAttribute("aria-labelledby") ?? ""}`.split(/\s+/).filter(Boolean)));
+  const loose = all("[role=tooltip]").filter((element) => onScreen(element) && squash(shown(element)) && !(element.id && referenced.has(element.id)));
+  if (loose.length) emit("sr-tooltip-not-linked", loose, `The tooltip ${quote(shown(loose[0]))} is not referenced by any control's aria-describedby.`);
+
+  // Charts drawn on a canvas or in SVG show data that a screen reader may never reach.
+  const chartClass = /highcharts|recharts|apexcharts|echarts|chartjs|chart-container|c3-chart|nvd3|plotly|vega/i;
+  const charts = [];
+  for (const canvas of all("canvas")) {
+    if (!onScreen(canvas) || canvas.offsetWidth < 100 || canvas.offsetHeight < 60) continue;
+    if (!nameOf(canvas) && !squash(canvas.textContent) && !described(canvas)) charts.push({ element: canvas, why: "A canvas drawing has no name and no fallback content, so a screen reader skips it" });
+  }
+  for (const svg of all("svg")) {
+    if (svg.parentElement?.closest("svg") || !onScreen(svg) || svg.getBoundingClientRect().width < 100) continue;
+    const classes = [svg, svg.parentElement, svg.parentElement?.parentElement].map((item) => item?.getAttribute("class") ?? "").join(" ");
+    if (!chartClass.test(classes)) continue;
+    const area = svg.closest("figure,section,article,[role=region],[role=figure]") ?? svg.parentElement?.parentElement ?? svg;
+    const hasData = area.querySelector("table,[role=table],[role=grid],.highcharts-a11y-proxy-container,.highcharts-data-table,[aria-roledescription]") || described(svg);
+    if (!hasData) charts.push({ element: svg, why: nameOf(svg) ? `The chart is named ${quote(nameOf(svg))}, but its values are not available as text or a table` : "The chart has no name, and its values are not available as text or a table" });
+  }
+  for (const { element, why } of charts.slice(0, 10)) emit("sr-chart-data", element, `${why}.`);
+
+  // Alternative text that repeats what a screen reader already says.
+  for (const image of all("img[alt]:not([alt=''])").filter((element) => exposed(element) && onScreen(element))) {
+    const alt = nameOf(image);
+    const caption = image.closest("figure")?.querySelector("figcaption");
+    if (/^(?:an? )?(?:image|picture|photo(?:graph)?|graphic|icon|screenshot) (?:of|showing|shows)\b/i.test(alt)) {
+      emit("sr-alt-redundant", image, `The alternative text ${quote(alt)} starts with words the screen reader already says, because it announces images as images.`);
+    } else if (caption && squash(alt).length > 3 && squash(alt) === squash(shown(caption))) {
+      emit("sr-alt-redundant", image, `The alternative text ${quote(alt)} repeats the caption under the image, so it is read twice.`);
+    }
+  }
+
   // Whether text matches a picture or a frame is for a person. List the pairs so that it is quick to check.
   const inventory = [
     ...all("img,[role=img],input[type=image]").filter((element) => exposed(element) && onScreen(element)
@@ -547,8 +727,16 @@ function collect() {
     ...all("iframe[title]").filter((element) => exposed(element) && onScreen(element))
       .map((element) => ({ kind: "frame", text: nameOf(element), target: window.axe.utils.getSelector(element) })),
   ].slice(0, 60);
+  // What other pages are compared against: the title, the main heading, and the names of links and controls.
+  const site = window === window.top ? {
+    title: clean(document.title),
+    heading: nameOf(all("h1,[role=heading][aria-level='1']").find(exposed) ?? document.body).slice(0, 120),
+    links: links.filter((element) => nameOf(element)).slice(0, 300).map((element) => ({ name: nameOf(element).slice(0, 120), href: destination(element) })),
+    controls: active.filter((element) => !element.matches("a[href]") && (element.id || element.dataset.testid) && nameOf(element)).slice(0, 200)
+      .map((element) => ({ key: element.dataset.testid ? `data-testid=${element.dataset.testid}` : `#${element.id}`, name: nameOf(element).slice(0, 120) })),
+  } : null;
   window.axe.teardown();
-  return { found: findings, inventory };
+  return { found: findings, inventory, site };
 }
 
 // Apps keep rendering after the load event. Resolves once the DOM is quiet, or false at the limit.
@@ -580,12 +768,14 @@ export async function scanSpeech(page) {
   const findings = [];
   const skipped = [];
   const inventory = [];
+  let site = null;
   let failed = false;
   for (const frame of page.frames()) {
     try {
       if (!await frame.evaluate(() => Boolean(window.axe?.commons))) await frame.evaluate(axe.source);
-      const { found, inventory: listed } = await frame.evaluate(collect);
+      const { found, inventory: listed, site: own } = await frame.evaluate(collect);
       inventory.push(...listed);
+      if (own) site = own;
       for (const { rule, result, ...finding } of found) {
         findings.push({ ...finding, rule, result: result ?? speechRules[rule].result, frame });
       }
@@ -594,5 +784,5 @@ export async function scanSpeech(page) {
       failed ||= frame === page.mainFrame();
     }
   }
-  return { findings, skipped, failed, inventory };
+  return { findings, skipped, failed, inventory, site };
 }
