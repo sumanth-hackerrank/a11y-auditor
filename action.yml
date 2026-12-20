@@ -79,6 +79,12 @@ runs:
       # The macOS runners sometimes refuse the first setup; a retry usually works.
       run: for try in 1 2 3; do npx guidepup setup --ci && exit 0; echo "guidepup setup failed (try $try), retrying"; sleep 20; done; exit 1
 
+    - name: Install NVDA
+      if: runner.os == 'Windows' && (inputs.reader == 'native' || inputs.command == 'reading-order')
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npx guidepup install nvda
+
     - name: Run the auditor
       id: run
       shell: bash
