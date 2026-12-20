@@ -119,7 +119,7 @@ test("the option reader finds the options of the scripts it checks", () => {
 });
 
 // Flags of other tools that the guides mention on their own: npm, npx, Playwright, Guidepup, git, and veraPDF.
-const otherTools = new Set(["yes", "with-deps", "access", "ci", "name-only", "flavour", "native"]);
+const otherTools = new Set(["yes", "package", "with-deps", "access", "ci", "name-only", "flavour", "native"]);
 
 test("every option the guides mention on its own belongs to one of the scripts", () => {
   const known = new Set(readdirSync(join(root, "src")).filter((name) => name.endsWith(".mjs")).flatMap((name) => [...optionsOf(name)]));

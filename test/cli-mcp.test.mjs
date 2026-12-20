@@ -34,7 +34,7 @@ test("doctor flags an old Node and reports the platform's reader", async () => {
   const mac = await doctor({ node: "24.2.0", platform: "darwin", env: {} });
   assert.ok(mac.lines.some((line) => /Allow VoiceOver to be controlled with AppleScript/.test(line)));
   const windows = await doctor({ node: "24.2.0", platform: "win32", env: {} });
-  assert.ok(windows.lines.some((line) => /npx guidepup setup, then npx guidepup install nvda/.test(line)));
+  assert.ok(windows.lines.some((line) => /npx --package @guidepup\/setup guidepup setup, then npx --package @guidepup\/setup guidepup install nvda/.test(line)));
 });
 
 test("run passes the arguments through and returns the child's exit code", async () => {

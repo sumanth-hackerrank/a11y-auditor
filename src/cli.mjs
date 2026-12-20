@@ -69,7 +69,7 @@ export async function doctor({ platform = process.platform, node = process.versi
   }
   const setup = {
     darwin: "info: VoiceOver audits need a one-time setup: in VoiceOver Utility > General, turn on \"Allow VoiceOver to be controlled with AppleScript\", then allow the prompt to control VoiceOver (docs/01-setup.md)",
-    win32: "info: NVDA audits need a one-time setup (run: npx guidepup setup, then npx guidepup install nvda)",
+    win32: "info: NVDA audits need a one-time setup (run: npx --package @guidepup/setup guidepup setup, then npx --package @guidepup/setup guidepup install nvda)",
   }[platform];
   lines.push(setup ?? "info: no screen reader on this system; use --browser-only or --reader virtual");
   try {
