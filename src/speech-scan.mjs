@@ -628,7 +628,8 @@ function collect() {
     if (!exposed(image) || !onScreen(image)) return false;
     const alt = nameOf(image);
     if (/\b(?:logo|brand|icon|avatar|photo|photograph|portrait|picture of|image of|screenshot|chart|graph|map|diagram)\b/i.test(alt)) return false;
-    const wordCount = (alt.match(/\p{L}+/gu) ?? []).length;
+    // Words separated by spaces, so a file name such as "icecream.jpg" (sr-placeholder-alt) counts as one.
+    const wordCount = alt.split(/\s+/).filter((word) => /\p{L}/u.test(word)).length;
     const holder = image.closest(`${headings},a[href],button,label,[role=button],[role=link]`);
     // The only content of a heading or a control, like a heading drawn as a picture.
     const alone = holder && !squash(shown(holder)) && all("img", holder).length === 1;
