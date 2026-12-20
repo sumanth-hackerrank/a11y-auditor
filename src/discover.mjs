@@ -10,6 +10,7 @@ import { redactEvidence } from "./evidence.mjs";
 import { readJson, supportedUrl, writeJson } from "./files.mjs";
 import { keyboardMarkup, keyboardPass, reflowPass, skipLinkCheck, startAtTop } from "./keyboard.mjs";
 import { quickNavFindings, quickNavLists } from "./quick-nav.mjs";
+import { addSuggestedFixes, verifyFixes } from "./fixes.mjs";
 import { writeHtmlReport } from "./reporting.mjs";
 import { probeInteractions } from "./interact.mjs";
 import { acceptCookies, bannerNote, grantPermissions, mediaArguments, passCookieNotice } from "./consent.mjs";
@@ -246,6 +247,8 @@ export async function scanState(browser, state, { url, target, source, browserNa
       if (tried.untried || tried.failed) run.review.push({ id: "interaction-check", help: "Some controls could not be activated or exceeded the limit. They are untested.", count: tried.untried + tried.failed });
     }
     if (permissions.length) run.coverage += ` The page was allowed to use ${permissions.join(", ")}${browserName === "chromium" ? ", with a simulated camera and microphone" : ""}.`;
+    addSuggestedFixes(run.checks);
+    await verifyFixes(page, run.checks).catch(() => {});
     run.checkpoints.push(...speechLedger(run.checks, untested));
     run.coverage += ` Keyboard traversal ended at ${run.traceEnd}.`;
     run.result = run.checks.some(({ result }) => result === "fail") ? "fail" : run.errors.length ? "blocked" : "scan-complete";

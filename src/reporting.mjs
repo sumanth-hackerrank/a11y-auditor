@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { evidenceBundle } from "./bundle.mjs";
-import { readScreenshot } from "./screenshot.mjs";
+import { readScreenshot, setRedaction } from "./screenshot.mjs";
 import { writeText } from "./files.mjs";
 import { speechCheckpoints } from "./speech-rules.mjs";
 import { historyFor, trendChart } from "./history.mjs";
@@ -65,6 +65,20 @@ function selectors(value) {
 
 const axeAdvice = (check) => String(check.summary ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
 
+let fixCount = 0;
+function fixBlock(fix, about = "") {
+  // Restricted evidence hides the code, so there is nothing to show or copy.
+  if (!fix?.after || fix.after === "Restricted evidence") return "";
+  const id = `fix-${++fixCount}`;
+  // Two findings can share a rule and an element, so the fix number keeps every region name unique.
+  const forWhat = about ? ` for ${about}, fix ${fixCount}` : `, fix ${fixCount}`;
+  const checked = fix.verified === true ? `<span class="badge pass">Checked: the rule passes with this change</span>` : fix.verified === false ? `<span class="badge needs-review">Checked: the rule still fails, adjust it</span>` : "";
+  // A div, not a section: a labeled section is a landmark, and every fix would be one called "Suggested fix".
+  return `<div class="fix"><h5 id="${id}-title">Suggested fix ${checked}</h5><p>${escape(fix.explanation)}</p>
+    ${fix.before ? `<p class="where"><span>Now</span></p><pre tabindex="0" role="region" aria-label="Current code${escape(forWhat)}">${escape(fix.before)}</pre>` : ""}
+    <p class="where"><span>Change to</span> <button type="button" class="copy" data-copy="${id}" data-about="${escape(about)}">Copy the fix<span class="sr-only">${escape(forWhat)}</span></button></p><pre id="${id}" tabindex="0" role="region" aria-label="Suggested code${escape(forWhat)}">${escape(fix.after)}</pre></div>`;
+}
+
 async function renderInstance(check, step, source, shared) {
   const targets = selectors(check.selector);
   const axe = check.foundBy === "axe-core";
@@ -78,6 +92,7 @@ async function renderInstance(check, step, source, shared) {
       ${check.state ? `<p class="where"><span>Shown after pressing</span> ${(check.states ?? [check.state]).map((name) => `<code>${escape(name)}</code>`).join(" ")}</p>` : ""}
       ${check.pages ? `<p class="where"><span>Found on ${check.pages.length} pages</span> ${check.pages.map((name) => `<code>${escape(name)}</code>`).join(" ")}</p>` : ""}
       ${check.frame ? `<p class="where"><span>Embedded frame</span> <code>${escape(check.frame)}</code></p>` : ""}
+      ${fixBlock(check.suggestedFix, [check.id, targets[0]].filter(Boolean).join(" on "))}
       ${check.computed?.role ? `<p class="where"><span>Exposed as</span> <code>${escape(check.computed.name || "no name")}, ${escape(check.computed.role)}</code> (computed by the browser, not captured speech)</p>` : ""}
       ${check.sourceCode || step?.screenshot ? `<details><summary>Source${step?.screenshot ? " and whole page" : ""}, step ${escape(check.step)}</summary>${check.sourceCode ? `<pre tabindex="0" role="region" aria-label="Source at step ${escape(check.step)}">${escape(check.sourceCode)}</pre>` : ""}${await viewport(step, source)}</details>` : ""}
     </div>
@@ -159,6 +174,18 @@ async function renderStop(step, check, source) {
     ${check?.accessibleSnapshot ? `<p class="quiet">${escape(check.accessibleSnapshot.split("\n")[0].replace(/^- /, ""))}</p>` : ""}</li>`;
 }
 
+// The summary at the top of each run: each tested checkpoint's result, and the findings by result and severity.
+function scoreCards(run, findings, label = "Summary") {
+  const tested = (run.checkpoints ?? []).filter(({ result }) => !["not-tested", "manual-required"].includes(result));
+  const byResult = ["fail", "needs-review", "advisory"].map((result) => [result, findings.filter((check) => check.result === result).length]).filter(([, count]) => count);
+  const bySeverity = ["Critical", "Serious", "Moderate", "Minor"].map((level) => [level, findings.filter((check) => check.rule?.severity === level).length]).filter(([, count]) => count);
+  if (!tested.length && !byResult.length) return "";
+  const passed = tested.filter(({ result }) => result === "pass").length;
+  return `<section class="scores" aria-label="${escape(label)}"><div class="score-main"><p class="big">${passed} of ${tested.length}</p><p>tested checkpoints passed</p></div>
+    ${tested.length ? `<ul class="score-list">${tested.map(({ id, title, result }) => `<li>${badge(result)} <span>${escape(id)} ${escape(title)}</span></li>`).join("")}</ul>` : ""}
+    ${byResult.length ? `<ul class="score-list">${byResult.map(([result, count]) => `<li>${badge(result)} <span>${count} ${count === 1 ? "finding" : "findings"}</span></li>`).join("")}${bySeverity.map(([level, count]) => `<li><span class="severity ${escape(level)}">${escape(level)}</span> <span>${count}</span></li>`).join("")}</ul>` : ""}</section>`;
+}
+
 async function renderRun({ run, source }, index, history = []) {
   const prefix = `run-${index + 1}`;
   const navigation = run.navigation ?? [];
@@ -204,9 +231,11 @@ async function renderRun({ run, source }, index, history = []) {
   if (lists) contents.push({ anchor: `${prefix}-lists`, title: "Screen reader lists", count: lists.headings.length + lists.links.length + lists.fields.length + lists.landmarks.length });
   if (run.heard?.length) contents.push({ anchor: `${prefix}-heard`, title: `Order read by ${run.screenReader === "nvda" ? "NVDA" : "VoiceOver"}`, count: run.heard.length });
   contents.push({ anchor: `${prefix}-coverage`, title: "Checkpoint coverage", count: coverage.length });
-  const body = `<section class="run" id="${prefix}" aria-labelledby="${prefix}-title">
+  // Runs of one journey share a title, so the landmark name carries the run number too.
+  const body = `<section class="run" id="${prefix}" aria-label="${escape(run.case)}, run ${index + 1}">
     <header class="run-head"><h2 id="${prefix}-title">${escape(run.case)}</h2> ${badge(run.result)}
       <p class="meta">${[run.target, run.role, run.screenReader, run.browser, run.startedAt && `${run.startedAt.slice(0, 16).replace("T", " ")} UTC`].filter(Boolean).map(escape).join(" · ")}</p>
+      ${scoreCards(run, findings, `Summary of ${run.case}, run ${index + 1}`)}
       ${run.fault ? `<p>Injected fixture fault: ${escape(run.fault)}</p>` : ""}
       ${run.errors?.length ? `<div class="alert"><h3>The run had errors</h3>${list(run.errors, "ul")}</div>` : ""}
     </header>
@@ -267,6 +296,11 @@ summary{cursor:pointer;font-size:.9rem;color:var(--accent);width:fit-content;max
 .stops{display:grid;grid-template-columns:repeat(auto-fill,minmax(13rem,1fr));gap:.8rem}.stop{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:.8rem;font-size:.9rem;overflow-wrap:anywhere}.stop .element{height:7rem;align-items:center;margin-bottom:.5rem}.stop .element img{max-height:7rem}
 .heard{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:1rem 1.2rem 1rem 3.4rem;font-size:.94rem}.heard li{padding:.15rem 0;overflow-wrap:anywhere}.badge.new{background:var(--info-bg);color:var(--info-ink)}.alert{background:var(--fail-bg);color:var(--fail-ink);border-radius:8px;padding:.8rem 1rem;margin-top:.8rem}.alert h3{font-size:1rem}.alert ul{padding-left:1.2rem}
 table{width:100%;border-collapse:collapse;text-align:left;font-size:.92rem;background:var(--panel)}caption{text-align:left;font-weight:650;padding:.5rem 0}th,td{border-bottom:1px solid var(--line);padding:.45rem .6rem;vertical-align:top;overflow-wrap:anywhere}.group table{table-layout:fixed}tbody th{font-weight:500}
+.scores{display:flex;flex-wrap:wrap;gap:1rem 2rem;align-items:flex-start;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:1rem 1.2rem;margin-top:1rem}
+.score-main .big{font-size:2rem;font-weight:700;line-height:1}.score-list{list-style:none;padding:0;display:grid;gap:.25rem;font-size:.92rem}
+.fix{border-left:4px solid var(--pass);background:var(--soft);border-radius:6px;padding:.7rem .9rem;margin:.3rem 0}.fix h5{font-size:.95rem;display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}.fix p{font-size:.92rem}
+.copy{font-size:.82rem;padding:.2rem .6rem;margin-left:.4rem}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 @media(max-width:62rem){.layout{grid-template-columns:minmax(0,1fr)}.side{position:static;max-height:none}.filters{display:flex;flex-wrap:wrap}.filters button{gap:.6rem}}
 @media(max-width:40rem){.instance,.step{grid-template-columns:minmax(0,1fr)}dl{grid-template-columns:1fr}dd{margin-bottom:.4rem}}
 @media print{.actions,.side,.skip{display:none}.layout{display:block;padding:0}body,.rule{background:#fff;color:#000}.instance,.step{break-inside:avoid}pre{max-height:none}}
@@ -318,6 +352,19 @@ document.querySelector('#export-html').addEventListener('click', () => {
 });
 document.querySelector('#export-json').addEventListener('click', () =>
   download('accessibility-evidence.json', document.querySelector('#evidence-json').textContent, 'application/json'));
+const copied = document.querySelector('#copied');
+for (const button of document.querySelectorAll('.copy')) button.addEventListener('click', async () => {
+  const text = document.getElementById(button.dataset.copy).textContent;
+  try {
+    await navigator.clipboard.writeText(text);
+    // A live region speaks only when its text changes, so clear it before every message.
+    copied.textContent = '';
+    setTimeout(() => { copied.textContent = 'Copied the fix' + (button.dataset.about ? ' for ' + button.dataset.about : '') + '.'; }, 50);
+  } catch {
+    copied.textContent = '';
+    setTimeout(() => { copied.textContent = 'Copying is not allowed here. Select the code and copy it.'; }, 50);
+  }
+});
 document.querySelector('#export-print').addEventListener('click', () => {
   const closed = [...document.querySelectorAll('details:not([open])')];
   closed.forEach(details => { details.open = true; });
@@ -340,7 +387,18 @@ function renderOverview({ pages, untested, notes, compared }, runs) {
   </section>`;
 }
 
-export async function writeHtmlReport(output, entries, title = "Accessibility audit", { workbook, overview, history = [] } = {}) {
+export async function writeHtmlReport(output, entries, title = "Accessibility audit", { workbook, overview, history = [], redact = false } = {}) {
+  // A run audited with --redact-screenshots stays redacted in every report built from it later.
+  redact = Boolean(redact) || entries.some(({ run }) => run?.screenshotsRedacted);
+  setRedaction(redact);
+  try {
+    return await writeReport(output, entries, title, { workbook, overview, history, redact });
+  } finally {
+    setRedaction(false);
+  }
+}
+
+async function writeReport(output, entries, title, { workbook, overview, history, redact }) {
   const runs = await Promise.all(entries.map((entry, index) => renderRun(entry, index, history)));
   const evidence = entries.map(({ run }) => run);
   const excel = workbook ? (await readFile(workbook)).toString("base64") : null;
@@ -355,14 +413,14 @@ export async function writeHtmlReport(output, entries, title = "Accessibility au
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>${escape(title)}</title><style>${styles}</style></head>
 <body><a class="skip" href="#findings">Skip to the results</a>
-<header class="top"><h1>${escape(title)}</h1>
+<header class="top"><h1>${escape(title)}</h1>${redact ? `<p class="quiet">Screenshots in this report are pixelated so that page content cannot be read.</p>` : ""}
 <div class="actions"><button type="button" id="export-html">Download HTML</button><button type="button" id="export-json">Download JSON</button>
 ${excel ? `<a download="violations.xlsx" href="data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,${excel}">Download Excel</a>` : ""}
 ${bundle ? `<a download="violations-with-screenshots.zip" href="data:application/zip;base64,${bundle}">Download Excel and screenshots</a>` : ""}
 <button type="button" id="export-print">Print / Save as PDF</button></div></header>
 <div class="layout"><nav class="side" aria-label="Filter and contents"><h2 id="filter-title">Show</h2>
 <div class="filters" role="group" aria-labelledby="filter-title">${filter("all", "All results", results.length)}${kinds.map((kind) => filter(kind, resultName(kind), results.filter((result) => result === kind).length)).join("")}</div>
-<label class="search">Search results<input id="search" type="search" autocomplete="off"></label><p id="shown" role="status"></p>
+<label class="search">Search results<input id="search" type="search" autocomplete="off"></label><p id="shown" role="status"></p><p id="copied" class="sr-only" role="status"></p>
 ${contents}</nav>
 <main id="findings" tabindex="-1">${overview ? renderOverview(overview, runs) : ""}${runs.map(({ body }) => body).join("\n")}</main></div>
 <script id="evidence-json" type="application/json">${JSON.stringify(evidence, null, 2).replaceAll("<", "\\u003c")}</script>

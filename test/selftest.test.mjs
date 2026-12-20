@@ -24,4 +24,8 @@ test("a missed bug or a finding on a clean page fails the self-test", () => {
   assert.equal(bad.caught, 1);
   assert.equal(bad.falsePositives, 1);
   assert.match(gradeMarkdown(bad, "linux"), /Caught 1 of 2 planted bugs \(50%\)/);
+  const unfixed = grade({ pages: [{ page: "a.html", bug: "x", expect: [["r1"]], fix: "label-for", fixVerified: true }] }, { "a.html": { findings: [{ id: "r1", result: "fail", fix: "label-for", verified: false }] } });
+  assert.equal(unfixed.ok, false, "an unchecked fix fails where the manifest asks for a checked one");
+  assert.equal(unfixed.caught, 1);
+  assert.equal(unfixed.fixesRight, 0);
 });

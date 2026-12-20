@@ -1,5 +1,5 @@
 {
-  "about": "Planted accessibility bugs. Each page must raise at least one rule from each group in expect. Clean pages must raise no fail or needs-review finding.",
+  "about": "Planted accessibility bugs. Each page must raise at least one rule from each group in expect. Clean pages must raise no fail or needs-review finding. fix names the suggested fix template one of the findings must carry; fixVerified means discovery must also have checked that fix on the page.",
   "pages": [
     {
       "page": "clean-form.html",
@@ -17,7 +17,9 @@
           "label",
           "sr-read-without-name"
         ]
-      ]
+      ],
+      "fix": "label-for",
+      "fixVerified": true
     },
     {
       "page": "label-in-name.html",
@@ -27,7 +29,8 @@
           "sr-label-in-name",
           "label-content-name-mismatch"
         ]
-      ]
+      ],
+      "fix": "label-in-name"
     },
     {
       "page": "focus-order.html",
@@ -39,7 +42,8 @@
         [
           "tabindex"
         ]
-      ]
+      ],
+      "fix": "tabindex"
     },
     {
       "page": "focus-trap.html",
@@ -48,7 +52,8 @@
         [
           "kb-trap"
         ]
-      ]
+      ],
+      "fix": "no-trap"
     },
     {
       "page": "dialog-no-return.html",
@@ -59,7 +64,8 @@
           "kb-focus-lost",
           "sr-dialog-role"
         ]
-      ]
+      ],
+      "fix": "return-focus"
     },
     {
       "page": "silent-toast.html",
@@ -68,7 +74,8 @@
         [
           "sr-message-silent"
         ]
-      ]
+      ],
+      "fix": "live-region"
     },
     {
       "page": "hidden-focus.html",
@@ -78,7 +85,8 @@
           "kb-focus-hidden",
           "kb-focus-covered"
         ]
-      ]
+      ],
+      "fix": "hidden-focus"
     },
     {
       "page": "broken-skip-link.html",
@@ -91,7 +99,8 @@
           "landmark-one-main",
           "region"
         ]
-      ]
+      ],
+      "fix": "skip-link"
     },
     {
       "page": "heading-structure.html",
@@ -102,7 +111,8 @@
           "page-has-heading-one",
           "empty-heading"
         ]
-      ]
+      ],
+      "fix": "headings"
     },
     {
       "page": "vague-links.html",
@@ -115,7 +125,8 @@
           "sr-link-purpose",
           "sr-repeated-name"
         ]
-      ]
+      ],
+      "fix": "link-context"
     },
     {
       "page": "reflow-flip.html",
@@ -124,7 +135,8 @@
         [
           "kb-reflow-order"
         ]
-      ]
+      ],
+      "fix": "reflow"
     }
   ]
 }

@@ -16,6 +16,7 @@ import { sequenceChecks, sequenceFindings, stepContext } from "./sequence.mjs";
 import { resolveAi } from "./ai-models.mjs";
 import { runVision } from "./vision.mjs";
 import { checkBaseline, driftChecks } from "./baseline.mjs";
+import { addSuggestedFixes } from "./fixes.mjs";
 import { activeFocus, ariaEvidence, checkSemantics, hasTargetFocus, locate, stableFocus } from "./focus.mjs";
 
 const fixture = new URL("../fixtures/candidates.html", import.meta.url);
@@ -541,6 +542,7 @@ export async function runAudit(values, sharedSession) {
       console.log(`Vision check skipped: ${ai.reason}`);
     }
   }
+  addSuggestedFixes(report.checks);
   report.checkpoints = summarize(report.checks);
   report.result = auditResult(report, report.required, browserOnly);
   // A baseline keeps element ids and names, so none is written or read for private pages.
@@ -560,11 +562,12 @@ export async function runAudit(values, sharedSession) {
   report.coverage = `Required checkpoint scope: ${report.required.join(", ")}. This result covers the authored journey.`;
 
   report.finishedAt = new Date().toISOString();
+  if (values["redact-screenshots"]) report.screenshotsRedacted = true;
   const evidence = redactEvidence(report, report.evidenceMode === "restricted");
   await writeJson(reportPath, evidence);
   const entries = [{ run: evidence, source: reportPath }];
   await writeViolations(workbookPath, entries);
-  await writeHtmlReport(htmlPath, entries, "Accessibility audit", { workbook: workbookPath });
+  await writeHtmlReport(htmlPath, entries, "Accessibility audit", { workbook: workbookPath, redact: values["redact-screenshots"] });
   console.log(`${report.result}: ${htmlPath}`);
   console.log(`JSON evidence: ${reportPath}`);
   console.log(`Excel violations: ${workbookPath}`);
@@ -577,7 +580,7 @@ if (import.meta.main) {
   try {
     const { values } = parseArgs({ options: Object.fromEntries([
       ...["case", "url", "role", "ready", "storage-state", "mac-driver", "fault", "report", "html", "xlsx", "share-url", "artifact-base-url", "browser", "focus-ms", "settle-ms", "speech-ms", "status-ms", "ready-ms", "quiet-ms", "vision-batch", "baseline"].map((key) => [key, { type: "string" }]),
-      ...["browser-only", "private-evidence", "allow-draft", "keep-cookies", "deny-permissions", "vision", "no-focus-map", "update-baseline"].map((key) => [key, { type: "boolean" }]),
+      ...["browser-only", "private-evidence", "allow-draft", "keep-cookies", "deny-permissions", "vision", "no-focus-map", "update-baseline", "redact-screenshots"].map((key) => [key, { type: "boolean" }]),
     ]) });
     process.exitCode = (await runAudit(values)).code;
   } catch (error) {
