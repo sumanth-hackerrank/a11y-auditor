@@ -135,3 +135,10 @@ test("mapLimit keeps the order and never runs more than the limit at once", asyn
   assert.deepEqual(results, [50, 10, 30, 20]);
   assert.equal(most, 2);
 });
+
+test("each checkpoint the AI reviews has a rubric, and lettered checkpoints fall back to the first", async () => {
+  const { rubricFor } = await import("../src/ai-recipes.mjs");
+  assert.ok(rubricFor("4.1.2.a").length >= 3);
+  assert.deepEqual(rubricFor("1.1.1.c"), rubricFor("1.1.1.a"));
+  assert.deepEqual(rubricFor("9.9.9"), []);
+});

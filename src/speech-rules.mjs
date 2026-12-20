@@ -30,6 +30,9 @@ export const speechCheckpoints = {
   "3.1.1.a": { title: "Default Page Language", page: 119, slug: "language-of-page", at: "optional" },
   "3.1.2.a": { title: "Language of Parts", page: 120, slug: "language-of-parts", at: "optional" },
   "3.2.1.a": { title: "Context Changes (on Focus)", page: 121, slug: "on-focus", at: "optional" },
+  "pdf-ua": { title: "Linked PDF documents (PDF/UA)", slug: "info-and-relationships", extra: true, level: "PDF/UA-1, checked by veraPDF" },
+  "3.3.8": { title: "Accessible Authentication (Minimum)", slug: "accessible-authentication-minimum", extra: true, level: "AA, added in WCAG 2.2" },
+  "1.3.5": { title: "Identify Input Purpose", slug: "identify-input-purpose", extra: true, level: "AA" },
   "3.3.1.b": { title: "Errors Identification", page: 126, slug: "error-identification", at: "optional" },
   "3.3.2.b": { title: "Missing Instructions", page: 130, slug: "labels-or-instructions", at: "optional" },
   "3.3.2.c": { title: "Required Form Fields", page: 132, slug: "labels-or-instructions", at: "optional" },
@@ -394,6 +397,56 @@ export const speechRules = {
     checkpoint: "1.3.1.f", result: "needs-review", severity: "Moderate", help: "Text with bullet characters is not a list.",
     fix: ["Use ul or ol with li, and remove the typed bullet characters."],
     verify: ["Read the first item. The list and its item count are announced."],
+  },
+  "sr-voice-control-name": {
+    checkpoint: "2.5.3.a", result: "advisory", severity: "Minor", help: "The name does not start with the visible label.",
+    fix: ["Make the accessible name the same words as the visible label, or start it with them and add context after.", "Usually this means removing the aria-label and letting the visible text name the control."],
+    verify: ["On a Mac, turn on Voice Control and say \"click\" and the visible label. The control is activated.", "On an iPhone or iPad, say \"tap\" and the visible label."],
+  },
+  "sr-language-name": {
+    checkpoint: "3.1.2.a", result: "needs-review", severity: "Moderate", help: "A name in another language is not marked.",
+    fix: ["Put the text in a visible element with a lang attribute, or put lang on the control.", "Or name the control in the page's language."],
+    verify: ["Move to the control with a screen reader. The name is spoken with the right language's voice."],
+  },
+  "sr-direction": {
+    checkpoint: "1.3.2.a", result: "needs-review", severity: "Moderate", help: "Right-to-left text is laid out left to right.",
+    fix: ["Add dir=\"rtl\" (with the matching lang) to the element, or dir=\"auto\" for text people enter."],
+    verify: ["Read the text with a screen reader and look at it. Numbers and punctuation sit where a reader of that language expects."],
+  },
+  "sr-paste-blocked": {
+    checkpoint: "3.3.8", result: "fail", severity: "Serious", help: "Pasting into a sign-in field is blocked.",
+    fix: ["Remove the paste handler that cancels the event, and any onpaste=\"return false\"."],
+    verify: ["Copy a password or a code and paste it into the field. It appears, and a password manager can fill it."],
+  },
+  "sr-autocomplete-missing": {
+    checkpoint: "1.3.5", result: "advisory", severity: "Moderate", help: "A sign-in field does not say what it is for.",
+    fix: ["Add autocomplete=\"username\" (or \"email\") to the user name field, \"current-password\" or \"new-password\" to password fields, and \"one-time-code\" to code fields."],
+    verify: ["Open the page with a password manager. It offers to fill the fields."],
+  },
+  "sr-cognitive-test": {
+    checkpoint: "3.3.8", result: "needs-review", severity: "Serious", help: "A puzzle or copying test has no other way past it.",
+    fix: ["Offer another way that needs no puzzle, such as a code sent by email, a passkey, or an audio and visual pair of tests with help available.", "Object recognition, or recognising content the person gave the site, is allowed."],
+    verify: ["Find a way to continue without solving a puzzle, doing arithmetic, or copying characters."],
+  },
+  "pdf-not-accessible": {
+    checkpoint: "pdf-ua", result: "needs-review", severity: "Serious", help: "A linked PDF fails PDF/UA checks.",
+    fix: ["Export the PDF as tagged from its source (Word, InDesign) with headings, alternative text, and the document language set, or offer the same content as a web page."],
+    verify: ["Open the PDF with a screen reader. Headings, reading order, images, and tables are announced as in the source document."],
+  },
+  "sr-error-not-associated": {
+    checkpoint: "3.3.1.b", result: "needs-review", severity: "Serious", help: "A field's error is not tied to the field.",
+    fix: ["When the form shows an error, set aria-invalid=\"true\" on the field and point aria-describedby (or aria-errormessage) at the error's id.", "Clear both when the field is fixed."],
+    verify: ["Send the form empty, then Tab to the field with a screen reader. It says invalid and reads the error."],
+  },
+  "sr-state-not-updated": {
+    checkpoint: "4.1.2.a", result: "needs-review", severity: "Serious", help: "A toggle changes its look but not its state.",
+    fix: ["Use aria-pressed on a toggle button (or a checkbox or switch role with aria-checked), and update it when the look changes."],
+    verify: ["Press the control with a screen reader running. It says pressed or not pressed, on or off."],
+  },
+  "sr-route-focus": {
+    checkpoint: "2.4.3.a", result: "needs-review", severity: "Serious", help: "New content after a page change in the app gets no focus.",
+    fix: ["After the app shows the new page, move focus to its h1 (with tabindex=\"-1\") and update document.title.", "Or announce the new page's title in a live region."],
+    verify: ["Follow the link with a screen reader. It reads the new page's heading, and Tab continues from there."],
   },
   "sr-language-part": {
     checkpoint: "3.1.2.a", result: "needs-review", severity: "Moderate", help: "Text in another language is not marked.",

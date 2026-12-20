@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Practice: a toggle with no state</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;margin:0;color:#111;background:#fff}main,nav{padding:1rem 2rem}a{color:#0645ad}button,input{font:inherit}:focus-visible{outline:3px solid #0645ad;outline-offset:2px}.error{color:#b00020}.active{color:#b00020}</style>
+</head>
+<body>
+<main><h1>Lemon cake</h1><p>A simple cake for a Sunday afternoon.</p>
+<p><button id="fav" type="button">Favourite</button></p></main>
+<script>document.getElementById("fav").onclick=(e)=>e.currentTarget.classList.toggle("active");</script>
+</body>
+</html>

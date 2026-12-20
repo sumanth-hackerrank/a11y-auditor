@@ -99,6 +99,53 @@ function markOpened(element) {
 }
 
 // Reads what an empty submission showed, and whether anyone would hear it.
+// After an empty form is sent: each field with an error shown next to it must be marked invalid, and the
+// error must be linked to it, or a screen reader moving through the fields never hears which one is wrong.
+function readFieldErrors(button) {
+  const form = button.form ?? button.closest("form");
+  if (!form) return [];
+  const visible = (element) => element.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+  const errorWords = /\b(?:required|invalid|enter|must|error|please|missing|incorrect|too (?:short|long)|not valid)\b/i;
+  const changed = window.__speechRecorder?.changes() ?? [];
+  const found = [];
+  const selector = "input:not([type=hidden],[type=submit],[type=button],[type=image],[type=reset]),select,textarea";
+  const fieldsIn = (element) => element.querySelectorAll(selector).length;
+  for (const field of form.querySelectorAll(selector)) {
+    if (!visible(field)) continue;
+    // The error that belongs to this field: inside the field's own wrapper, or, when fields share one
+    // wrapper, between this field and the next one. A grouped radio or checkbox uses its fieldset.
+    const group = /^(?:radio|checkbox)$/.test(field.type) ? field.closest("fieldset") : null;
+    let candidates;
+    if (group) candidates = [...group.querySelectorAll("*")];
+    else if (fieldsIn(field.parentElement) > 1) {
+      candidates = [];
+      for (let next = field.nextElementSibling; next && !next.matches(selector) && !next.querySelector(selector); next = next.nextElementSibling) candidates.push(next, ...next.querySelectorAll("*"));
+    } else {
+      let box = field.parentElement;
+      for (let depth = 0; depth < 3 && box.parentElement && box.parentElement !== form && fieldsIn(box.parentElement) === 1; depth++) box = box.parentElement;
+      candidates = [...box.querySelectorAll("*")];
+    }
+    const message = candidates.find((element) => element !== field && !element.contains(field) && !element.matches("label,legend") && visible(element)
+      && (!window.__visibleBefore.has(element) || changed.includes(element)) && errorWords.test(element.innerText ?? "") && element.innerText.trim().length < 200);
+    if (!message) continue;
+    const owners = group ? [field, group] : [field];
+    const refs = owners.flatMap((owner) => `${owner.getAttribute("aria-describedby") ?? ""} ${owner.getAttribute("aria-errormessage") ?? ""}`.split(/\s+/)).filter(Boolean).map((id) => document.getElementById(id));
+    const linked = refs.some((target) => target && (target === message || target.contains(message) || message.contains(target)));
+    const marked = owners.some((owner) => owner.getAttribute("aria-invalid") === "true");
+    if (!linked || !marked) found.push({ field, text: message.innerText.replace(/\s+/g, " ").trim().slice(0, 100), linked, marked });
+  }
+  return found;
+}
+
+// What a control says about its own state, and how it looks, so a change of look with no change of state shows.
+function controlState(element) {
+  return {
+    aria: ["aria-pressed", "aria-checked", "aria-expanded", "aria-selected", "aria-current"].map((name) => element.getAttribute(name)).join("|"),
+    classes: [...element.classList],
+    connected: element.isConnected,
+  };
+}
+
 async function readSubmission(button) {
   const visible = (element) => element.checkVisibility({ visibilityProperty: true, opacityProperty: true });
   const ownText = (element) => [...element.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && child.data.trim());
@@ -434,6 +481,7 @@ export async function probeInteractions(browser, { url, ready, submitForms, reco
       const before = page.url();
       await page.evaluate(remember);
       names.set(index, `"${await trigger.evaluate((element) => (element.getAttribute("aria-label") || element.innerText || element.title || "unnamed").replace(/\s+/g, " ").trim().slice(0, 60))}"`);
+      const look = await trigger.evaluate(controlState);
       try {
         await trigger.click({ timeout: 1500 });
         stats.controls++;
@@ -463,6 +511,33 @@ export async function probeInteractions(browser, { url, ready, submitForms, reco
         if (!state.modal && !await trigger.evaluate((element) => element.hasAttribute("aria-expanded"))) {
           await report("sr-opened-silently", trigger, `${opener} opens a panel, but has no aria-expanded.`);
         }
+      }
+      // A toggle that changes how it looks must change its state too, or a screen reader user cannot tell.
+      if (!state && page.url() === before) {
+        const after = await trigger.evaluate(controlState).catch(() => null);
+        const toggled = /^(?:is-)?(?:active|selected|checked|pressed|toggled|on|current|open|liked|starred|favou?rited|following|subscribed)$/i;
+        const flipped = after?.connected && after.aria === look.aria
+          && [...after.classes.filter((name) => !look.classes.includes(name)), ...look.classes.filter((name) => !after.classes.includes(name))].find((name) => toggled.test(name));
+        if (flipped) await report("sr-state-not-updated", trigger, `Pressing ${names.get(index)} toggles the class "${flipped}", but no ARIA state such as aria-pressed changes, so a screen reader does not say it is now on or off.`);
+      }
+      // A single-page app that changes the address must move focus to the new content, or announce it.
+      const moved = page.url() !== before && page.url().split("#")[0] !== before.split("#")[0];
+      if (!state && moved && await page.evaluate(() => Boolean(window.__visibleBefore))) {
+        const landed = await page.evaluate(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          const active = document.activeElement;
+          const onContent = active && active !== document.body && (active.matches("h1,h2,[role=heading],main,[role=main]") || active.closest("main,[role=main]") === active || active.tabIndex === -1);
+          const live = "[aria-live]:not([aria-live=off]),[role=status],[role=alert]";
+          const told = (window.__speechRecorder?.changes() ?? []).some((element) => element.closest(live));
+          // Some frameworks (Next.js) announce the new page from a live region inside a shadow root,
+          // which the recorder cannot see, so a filled live region there counts as announced.
+          const roots = [];
+          const walk = (root) => { for (const element of root.querySelectorAll("*")) if (element.shadowRoot) { roots.push(element.shadowRoot); walk(element.shadowRoot); } };
+          walk(document);
+          const shadowTold = roots.some((root) => [...root.querySelectorAll(live)].some((region) => region.textContent.trim()));
+          return onContent || told || shadowTold;
+        });
+        if (!landed) await report("sr-route-focus", trigger, `${names.get(index)} changed the page to ${new URL(page.url()).pathname} without loading a new page, but focus did not move to the new content and nothing was announced.`);
       }
       // A message such as a toast must reach a screen reader too: a live region, or focus moved to it.
       // Revealed content only rules this out when it is a panel with controls, not a toast.
@@ -532,6 +607,12 @@ export async function probeInteractions(browser, { url, ready, submitForms, reco
         }
         if (state.looksLikeError && !state.identified) {
           await report("sr-error-not-identified", message, `The message "${state.text}" does not name a field, and no field is marked invalid.`, options);
+        }
+        const errors = await page.evaluateHandle(readFieldErrors, button);
+        for (const property of (await errors.getProperties()).values()) {
+          const facts = await property.evaluate(({ text, linked, marked }) => ({ text, linked, marked }));
+          const missing = [!facts.marked && "marked invalid (aria-invalid)", !facts.linked && "linked to its error (aria-describedby or aria-errormessage)"].filter(Boolean).join(" or ");
+          await report("sr-error-not-associated", (await property.getProperty("field")).asElement(), `The field shows "${facts.text}" next to it, but is not ${missing}, so a screen reader moving to the field does not hear the error.`, options);
         }
       }
     }

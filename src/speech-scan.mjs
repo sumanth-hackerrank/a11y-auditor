@@ -122,14 +122,18 @@ function collect() {
       const tokens = (value) => ` ${(clean(value).normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(" ")} `;
       // A name built from the content can only differ through hidden or relabeled parts, so a person decides.
       const replaced = isField || element.matches("[aria-label],[aria-labelledby]");
+      // Inline markup can split a word in the visible text ("<b>S</b>ave"), so innerText is read too.
+      const readings = [visible, label, element.innerText ?? visible, (element.innerText ?? visible).replace(brackets, " ")].filter((value) => squash(value));
       if (!has(visible) && !has(label)) {
         const announced = isField ? "" : shown(element, true);
         const certain = replaced && visible.length <= 80 && !(squash(announced).length > 1 && has(announced));
         emit("sr-label-in-name", element, `Visible label ${quote(visible)} is missing from the accessible name ${quote(name)}.`, certain ? {} : { result: "needs-review" });
-      } else if (replaced && ![visible, label, element.innerText ?? visible, (element.innerText ?? visible).replace(brackets, " ")].some((value) =>
-        squash(value) && tokens(name).includes(tokens(value)))) {
+      } else if (replaced && !readings.some((value) => tokens(name).includes(tokens(value)))) {
         // Inline markup can split a word, so this difference needs a person.
         emit("sr-label-in-name", element, `The words of the visible label ${quote(visible)} are not whole words in the accessible name ${quote(name)}.`, { result: "needs-review" });
+      } else if (replaced && !readings.some((value) => tokens(name).startsWith(tokens(value)))) {
+        // WCAG passes a name that contains the label, but voice control works best when the name starts with it.
+        emit("sr-voice-control-name", element, `The accessible name ${quote(name)} does not start with the visible label ${quote(visible)}, so "click ${clean(visible)}" may not work with Voice Control on a Mac, iPhone, or iPad.`);
       }
     }
     // A title is spoken as the description, so an icon glyph with a title is still understandable.
@@ -166,6 +170,11 @@ function collect() {
       if (!refs.some((id) => id && clean(document.getElementById(id)?.textContent))) {
         emit("sr-error-not-linked", element, "The field is invalid, but no populated description or error message is referenced.");
       }
+    }
+    // A name in another script than the page, with no lang, is read with the wrong voice.
+    const nameScript = name && !element.closest("[lang]:not(html)") && (/[\p{Script=Devanagari}\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Cyrillic}\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Greek}]{2}/u.exec(name)?.[0]);
+    if (nameScript && /^(?:en|fr|de|es|it|pt|nl|sv|da|fi|pl)(?:-|$)/i.test(document.documentElement.lang) && !squash(visible).includes(squash(name))) {
+      emit("sr-language-name", element, `The accessible name ${quote(name)} is in another script than the page (lang=${quote(document.documentElement.lang)}), and nothing marks its language.`);
     }
     if (isField && /\*\s*$/.test(labels) && !element.required && element.getAttribute("aria-required") !== "true") {
       emit("sr-required-state", element, `The label ${quote(labels)} marks the field as required, but the field does not expose it.`);
@@ -470,6 +479,46 @@ function collect() {
       emit("sr-language-part", element, `${quote(clean(own))} looks like ${quote(passage)}, but ${declared ? `is marked as ${quote(declared)}` : "has no language"}.`);
     }
   }
+  // Right-to-left text shown left to right: with numbers or punctuation, the words come out in the wrong order.
+  for (const element of textElements) {
+    const own = [...element.childNodes].filter((child) => child.nodeType === Node.TEXT_NODE).map((child) => child.data).join(" ");
+    const letters = own.match(/\p{L}/gu) ?? [];
+    const rtl = own.match(/[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}]/gu) ?? [];
+    if (letters.length >= 6 && rtl.length / letters.length > 0.6 && getComputedStyle(element).direction === "ltr" && !element.closest("[dir]:not(html)")) {
+      emit("sr-direction", element, `${quote(clean(own))} is right-to-left text, but it is laid out left to right, so words, numbers, and punctuation can appear and read in the wrong order.`);
+    }
+  }
+
+  // Signing in: a password manager or pasting must work, and a puzzle needs another way (WCAG 3.3.8).
+  const textLike = /^(?:text|email|tel|password|number|search)$/;
+  const signIn = all("input").filter((element) => exposed(element) && onScreen(element) && textLike.test(element.type) && (element.type === "password"
+    || /\b(?:user(?:name)?|login|e-?mail|one-time|otp|passcode|verification code)\b/i.test(`${element.name} ${element.id} ${element.autocomplete} ${element.labels?.[0]?.textContent ?? ""}`)));
+  for (const element of signIn) {
+    // A one-time-code field may cancel the paste and spread the digits over its boxes itself, which is fine.
+    // Blocked means the paste was cancelled and no field in the form took the pasted text.
+    const data = new DataTransfer();
+    data.setData("text/plain", "246810");
+    const fields = element.form ? [...element.form.elements].filter((field) => "value" in field) : [element];
+    const values = fields.map((field) => field.value);
+    const paste = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data });
+    element.dispatchEvent(paste);
+    const took = fields.some((field, index) => field.value !== values[index]);
+    fields.forEach((field, index) => { if (field.value !== values[index]) field.value = values[index]; });
+    if (paste.defaultPrevented && !took) emit("sr-paste-blocked", element, `Pasting into ${quote(nameOf(element) || element.type)} is blocked, so a password manager or a copied code cannot be used.`);
+    const expected = element.type === "password" ? /(?:current|new)-password/ : /\b(?:username|email|one-time-code|webauthn)\b/;
+    if (element.form && !expected.test(element.getAttribute("autocomplete") ?? "")) {
+      emit("sr-autocomplete-missing", element, `${quote(nameOf(element) || element.type)} has autocomplete=${quote(element.getAttribute("autocomplete") ?? "none")}, so browsers and password managers may not fill it.`);
+    }
+  }
+  // Only a question that labels a field in a form is a test to continue, not any sentence on the page.
+  const puzzle = all("label,legend").find((element) => onScreen(element) && element.closest("form")
+    && element.closest("form").querySelector("input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button])")
+    && /\b(?:what is|how much is|solve|type the (?:characters|letters|text|word))\b[^?]{0,40}(?:\d+\s*[-+x×*]\s*\d+|shown|below|above|image|picture)/i.test(clean(element.textContent)));
+  const otherWay = (element) => onScreen(element) && /\b(?:audio|listen|another way|email me a code|send (?:me )?a code|passkey)\b/i.test(clean(element.textContent) + (element.getAttribute("aria-label") ?? ""));
+  if (puzzle && ![...puzzle.closest("form").querySelectorAll("button,a[href],input[type=submit],input[type=button]")].some(otherWay)) {
+    emit("sr-cognitive-test", puzzle, `${quote(clean(puzzle.textContent))} asks people to solve a puzzle or copy text to continue, with no other way offered.`);
+  }
+
   if (window === window.top && /^(?:react app|vite \+ \w+|vite app|document|untitled(?: document)?|home|index|localhost\S*|new tab|create next app|title|page title|\[.*\]|.*insert title.*)$/i.test(clean(document.title))) {
     emit("sr-default-title", document.documentElement, `The page title is ${quote(clean(document.title))}.`, { computed: null });
   }
