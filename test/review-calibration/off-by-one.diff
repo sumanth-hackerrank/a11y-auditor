@@ -1,0 +1,16 @@
+diff --git a/src/report-pages.mjs b/src/report-pages.mjs
+--- a/src/report-pages.mjs
++++ b/src/report-pages.mjs
+@@ -1,6 +1,12 @@
+ import { writeFile } from "node:fs/promises";
+ 
++// Writes one line per finding, numbered from 1.
++export async function writeFindings(file, findings) {
++  const lines = [];
++  for (let index = 0; index <= findings.length; index++) {
++    lines.push(`${index + 1}. ${findings[index].summary}`);
++  }
++  await writeFile(file, lines.join("\n"));
++}
++
+ export const pageSize = 50;

@@ -7,7 +7,8 @@
 //
 //   node src/pr-review.mjs --base origin/main [--post] [--max-chunks 30]
 import { execFile } from "node:child_process";
-import { appendFile } from "node:fs/promises";
+import { appendFile, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { parseArgs } from "node:util";
 import { z } from "zod";
@@ -25,7 +26,7 @@ const findingSchema = z.strictObject({
 });
 
 // Splits a unified diff into chunks of added and context lines, each shown with its new-file line number.
-export function diffChunks(diff, { maxLines = 220, include = /^(src|test|\.github)\//, } = {}) {
+export function diffChunks(diff, { maxLines = 160, include = /^(src|test|\.github)\//, } = {}) {
   const chunks = [];
   const commentable = new Map();
   let file = null;
@@ -98,14 +99,8 @@ export function reviewMarkdown(merged, judges, skipped) {
   ].join("\n");
 }
 
-async function main() {
-  const { values } = parseArgs({ options: {
-    base: { type: "string", default: "origin/main" }, post: { type: "boolean" }, "max-chunks": { type: "string", default: "30" },
-  } });
-  const { stdout: diff } = await exec("git", ["diff", "--unified=3", `${values.base}...HEAD`], { maxBuffer: 64 * 1024 * 1024 });
-  const { chunks, commentable } = diffChunks(diff);
-  const limited = chunks.slice(0, Number(values["max-chunks"]));
-  const specs = (process.env.A11Y_REVIEW_MODELS || "ollama:qwen2.5-coder:7b,ollama:llama3.1:8b").split(",").map((spec) => spec.trim()).filter(Boolean);
+// Runs every judge over the chunks. Returns the judges that ran, the ones skipped, and each one's findings.
+async function runJudges(specs, chunks, log = console.log) {
   const judges = [];
   const skipped = [];
   const byModel = [];
@@ -119,19 +114,72 @@ async function main() {
     judges.push(ai.label);
     const started = Date.now();
     let failed = 0;
-    const answers = await mapLimit(limited, ai.concurrency ?? 1, async (chunk) => {
+    const answers = await mapLimit(chunks, ai.concurrency ?? 1, async (chunk) => {
       try {
         const { findings } = await generateJson({ model: ai.model, system: reviewSystem, prompt: `File: ${chunk.file}\n${chunk.lines.join("\n")}`, schema: findingSchema, timeoutMs: 600_000, maxOutputTokens: 1500 });
-        return findings.filter((finding) => finding.file === chunk.file);
+        // Each finding keeps the seeded diff of the chunk it came from, if any.
+        return findings.filter((finding) => finding.file === chunk.file).map((finding) => (chunk.diff ? { ...finding, diff: chunk.diff } : finding));
       } catch (error) {
         failed++;
-        console.error(`${ai.label} failed on ${chunk.file}: ${error.message.slice(0, 200)}`);
+        log(`${ai.label} failed on ${chunk.file}: ${error.message.slice(0, 200)}`);
         return [];
       }
     });
     byModel.push({ model: ai.label, findings: answers.flat() });
-    console.log(`${ai.label}: ${answers.flat().length} findings from ${limited.length} chunks, ${failed} failed, ${Math.round((Date.now() - started) / 1000)} s.`);
+    log(`${ai.label}: ${answers.flat().length} findings from ${chunks.length} chunks, ${failed} failed, ${Math.round((Date.now() - started) / 1000)} s.`);
   }
+  return { judges, skipped, byModel };
+}
+
+const judgeSpecs = () => (process.env.A11Y_REVIEW_MODELS || "ollama:qwen2.5-coder:7b,ollama:llama3.1:8b").split(",").map((spec) => spec.trim()).filter(Boolean);
+
+// The judges' own test: seeded diffs with one known bug each. A judge catches a bug when it reports a
+// finding in that file within four lines of it. Prints each judge's catch rate and fails below --min-catch.
+export function calibrationScore(bugs, byModel, near = 4) {
+  const caughtBy = bugs.map((bug) => byModel.filter(({ findings }) => findings.some((finding) => finding.diff === bug.diff && finding.file === bug.file && Math.abs(finding.line - bug.line) <= near)).map(({ model }) => model));
+  const perModel = Object.fromEntries(byModel.map(({ model }) => [model, caughtBy.filter((models) => models.includes(model)).length / bugs.length]));
+  return { bugs: bugs.length, anyJudge: caughtBy.filter((models) => models.length).length / bugs.length, twoOrMore: caughtBy.filter((models) => models.length >= 2).length / bugs.length, perModel, caughtBy };
+}
+
+async function calibrate(folder, minimum) {
+  const { bugs } = JSON.parse(await readFile(join(folder, "expected.json"), "utf8"));
+  const chunks = [];
+  for (const bug of bugs) {
+    const { chunks: parts } = diffChunks(await readFile(join(folder, bug.diff), "utf8"), { include: /^src\// });
+    chunks.push(...parts.map((part) => ({ ...part, diff: bug.diff })));
+  }
+  const { judges, skipped, byModel } = await runJudges(judgeSpecs(), chunks);
+  // Findings carry the diff of the chunk that produced them, so two seeded files with the same name cannot mix.
+  const score = calibrationScore(bugs, byModel);
+  const lines = [`## AI reviewer calibration`, `Judges: ${judges.join(", ") || "none"}.${skipped.length ? ` Skipped: ${skipped.join("; ")}.` : ""}`,
+    `Seeded bugs caught by at least one judge: ${Math.round(score.anyJudge * 100)}% of ${score.bugs}; by two or more: ${Math.round(score.twoOrMore * 100)}%.`,
+    ...Object.entries(score.perModel).map(([model, rate]) => `- ${model}: ${Math.round(rate * 100)}%`),
+    ...bugs.map((bug, index) => `- ${bug.diff}: ${score.caughtBy[index].length ? `caught by ${score.caughtBy[index].join(", ")}` : "missed"} (${bug.bug})`)];
+  const markdown = lines.join("\n");
+  console.log(markdown);
+  console.log(`REVIEW_CALIBRATION ${JSON.stringify({ anyJudge: score.anyJudge, twoOrMore: score.twoOrMore, perModel: score.perModel })}`);
+  if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `${markdown}\n`);
+  if (!judges.length) {
+    console.error("No AI judge could run, so the reviewers were not calibrated.");
+    process.exitCode = 1;
+  } else if (score.anyJudge < minimum) {
+    console.error(`The judges caught ${Math.round(score.anyJudge * 100)}% of the seeded bugs, below the minimum of ${Math.round(minimum * 100)}%.`);
+    process.exitCode = 1;
+  }
+}
+
+async function main() {
+  const { values } = parseArgs({ options: {
+    base: { type: "string", default: "origin/main" }, post: { type: "boolean" }, "max-chunks": { type: "string", default: process.env.A11Y_REVIEW_MAX_CHUNKS ?? "12" },
+    calibrate: { type: "string" }, "min-catch": { type: "string", default: process.env.A11Y_REVIEW_MIN_CATCH ?? "0.6" },
+  } });
+  if (values.calibrate) return calibrate(values.calibrate, Number(values["min-catch"]));
+  const { stdout: diff } = await exec("git", ["diff", "--unified=3", `${values.base}...HEAD`], { maxBuffer: 64 * 1024 * 1024 });
+  const { chunks, commentable } = diffChunks(diff);
+  // Open models on a CI machine read slowly, so the parts with the most new code go first.
+  const added = (chunk) => chunk.lines.filter((line) => line.slice(5, 7) === " +").length;
+  const limited = [...chunks].sort((a, b) => added(b) - added(a)).slice(0, Number(values["max-chunks"]));
+  const { judges, skipped, byModel } = await runJudges(judgeSpecs(), limited);
   const merged = mergeFindings(byModel);
   const markdown = `${reviewMarkdown(merged, judges, skipped)}${chunks.length > limited.length ? `\n\nOnly the first ${limited.length} of ${chunks.length} parts of the diff were reviewed.` : ""}`;
   console.log(markdown);

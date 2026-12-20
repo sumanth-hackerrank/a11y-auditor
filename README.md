@@ -109,6 +109,11 @@ In GitHub Actions, set these under **Settings > Secrets and variables > Actions*
 | `A11Y_AI_PROVIDER`, `A11Y_AI_MODEL` | variable | `ollama`, `qwen2.5:7b` | the AI judge in the accuracy workflow |
 | `A11Y_VISION_PROVIDER`, `A11Y_VISION_MODEL` | variable | `ollama`, `qwen2.5vl:3b` | the vision job |
 | `A11Y_REVIEW_MODELS` | variable | `ollama:qwen2.5-coder:7b,ollama:llama3.1:8b` | the multi-model pull request review |
+| `A11Y_REVIEW_MIN_CATCH` | variable | `0.6` | share of seeded bugs the AI reviewers must catch in the calibration job |
+| `A11Y_REVIEW_MAX_CHUNKS` | variable | `12` | parts of a diff the AI reviewers read, the ones with the most new code first |
+| `MAC_SR_SHARDS` | variable or run input | `2` | macOS machines that share the VoiceOver audits, one reader per machine |
+| `WINDOWS_SR_SHARDS` | variable or run input | `2` | Windows machines that share the NVDA audits, one reader per machine |
+| `SILENT_SHARDS` | variable or run input | `auto` (one per case, at most 4) | machines for browser-only audits |
 | `GEMINI_API_KEY`, `GROQ_API_KEY`, `AI_GATEWAY_API_KEY` | secret | none | only if you choose that provider |
 
 Keys belong in your shell, a local `.env` file that Git ignores, or Actions secrets. Never commit them.
@@ -167,6 +172,31 @@ npm run vision -- results/voiceover.json        # on a report you already have
 ```
 
 The model gets a view cut from the map around each step and its neighbours, sized to stay sharp, not the whole page. It looks for visible labels missing from the spoken name, visible text that was never announced, moves that look out of order, and visible groups that were not named. Focus direction is decided from positions; the model only backs that up. Its findings are advisory.
+
+## Faster runs on CI
+
+- **Listening stops when speech does.** Each step waits only until the screen reader has spoken and then been quiet for `--quiet-ms` (default 1500 ms, 2000 ms for status messages), not for a fixed time. `--quiet-ms 0` waits the full time.
+- **Pull requests audit only what they can affect.** A change to one journey file or page runs only the cases that use it; a change to the auditor itself, its packages, or CI runs everything. The nightly run audits everything.
+- **Sharding.** The suite is split across machines with `npm run suite -- --shard 1/2`. CI runs VoiceOver on two macOS machines and NVDA on two Windows machines by default, never two readers on one machine, because their speech would mix. Change the counts with the variables above, locally as environment variables or in GitHub under Settings, Variables, or when you start the workflow by hand. The shards are merged into one report per reader.
+
+## How accuracy is guarded
+
+So that nobody has to test these features by hand, CI fails when any of these slips:
+
+- **The practice site.** `npm run selftest` scans `fixtures/practice`, where each page has a planted bug (a missing label, a focus trap, a silent toast, a broken skip link, links called "Read more", an order that flips at 320 pixels, and more). Every bug must be caught and the clean pages must stay clean, on Linux, macOS, and Windows.
+- **ARIA-AT accuracy.** A full accuracy run must stay at or above `accuracy-thresholds.json`, the best measured scores for NVDA, VoiceOver in Chrome, and VoiceOver in Safari.
+- **The AI reviewers.** Five seeded diffs with known bugs (`test/review-calibration`) must be caught by the judges at the rate in `A11Y_REVIEW_MIN_CATCH`.
+- **Unit tests and fixture runs** on every push, with real VoiceOver and NVDA on the sample journey.
+
+A person spot-checking a real site now and then is still worth it; nothing here depends on one.
+
+## More checks
+
+- **Focus order baseline.** `npm run audit -- --baseline baselines/list.json` saves the order focus moved the first time and flags later runs where another element took focus or one moved far. `--update-baseline` accepts a change. In CI, baselines are kept per branch and fall back to main.
+- **NVDA and VoiceOver compared.** `node src/compare-readers.mjs voiceover.json nvda.json` (or two `suite.json` files) lines the runs up step by step and flags steps where one reader conveyed the name, role, state, or message and the other did not. CI does this after every full run.
+- **Trend.** `npm run suite -- --history results/history.json` keeps each run's pass rate and findings, and the report draws a small chart per journey. CI keeps the history between runs.
+- **Screen reader lists.** Discovery builds the headings, links, form fields, and landmarks lists that VoiceOver's rotor and NVDA's elements list show, puts them in the report, and flags links that cannot be told apart.
+- **Skip links, reflow, and silent messages.** Discovery checks that a skip link really moves focus, that focus order still follows the screen at 200% zoom and at 320 pixels, and that a message shown after a click, such as a toast, is in a live region.
 
 ## Multi-model review of pull requests
 

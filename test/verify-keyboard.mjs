@@ -27,6 +27,8 @@ try {
   const [bad, good, still] = await Promise.all([discover("bad", "", "--interact"), discover("good", "?good", "--interact"), discover("still", "")]);
   const found = (run) => [...new Set(keyboard(run).map(({ id }) => id))].sort();
   const passive = ["kb-disabled-stop", "kb-focus-hidden", "kb-focus-order", "kb-no-indicator", "kb-no-key-handler", "kb-not-reachable", "kb-shortcut", "kb-static-stop"];
+  // Seeded on the practice site, which npm run selftest checks.
+  const practiceSite = ["kb-reflow-order", "kb-skip-link"];
   const active = ["kb-character-shortcut", "kb-escape", "kb-first-focus", "kb-focus-escapes", "kb-focus-lost", "kb-focus-return", "kb-hover-only"];
   assert.deepEqual(found(still), passive);
   assert.deepEqual(found(bad), [...passive, ...active].sort());
@@ -48,7 +50,7 @@ try {
   assert.ok(!trap.findings.some(({ rule }) => rule === "kb-not-reachable"), "An unfinished pass cannot say what was missed");
   assert.deepEqual(covered.findings.map(({ rule }) => rule), ["kb-focus-covered"]);
   assert.ok(popup.findings.some(({ rule }) => rule === "kb-change-on-focus"));
-  assert.deepEqual(new Set([...passive, ...active, "kb-trap", "kb-focus-covered", "kb-change-on-focus"]), new Set(Object.keys(speechRules).filter((rule) => rule.startsWith("kb-"))), "Every keyboard rule needs a seeded fault");
+  assert.deepEqual(new Set([...passive, ...active, "kb-trap", "kb-focus-covered", "kb-change-on-focus", ...practiceSite]), new Set(Object.keys(speechRules).filter((rule) => rule.startsWith("kb-"))), "Every keyboard rule needs a seeded fault");
   console.log("Verified the keyboard pass, dialog rules, and focus handling.");
 } finally {
   await browser.close();

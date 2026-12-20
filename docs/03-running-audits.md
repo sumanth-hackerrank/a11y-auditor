@@ -51,3 +51,15 @@ Every audit takes a full-page screenshot at the start and draws the focus order 
 | `--no-focus-map` | off | Skips the full-page screenshot and the map. |
 
 `npm run vision -- results/voiceover.json` runs the vision check on a report you already have and rewrites its HTML and Excel files. With `--private-evidence` or a stored sign-in, no screenshots are kept, so there is no map and no vision check.
+
+## Speed, shards, and baselines
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `--quiet-ms` | 1500 | Stops listening once the reader has spoken and then been quiet this long. Status messages wait at least 2000 ms. 0 waits the full `--speech-ms` or `--status-ms`. |
+| `--baseline <file>` | none | Compares the focus order with the saved one, and saves it if there is none. |
+| `--update-baseline` | off | Saves this run's order as the new baseline. |
+| `suite --shard 1/2` | all cases | Runs every second case starting at the first. |
+| `suite --cases a,b` | all | Runs only these case IDs. |
+| `suite --baselines <folder>` | none | A baseline per case in this folder. |
+| `suite --history <file>` | none | Adds this run's scores to the trend file and draws the trend in the report. |

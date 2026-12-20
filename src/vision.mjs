@@ -123,21 +123,38 @@ export async function runVision(report, reportPath, ai, { batch = 4, log = conso
   const batches = [];
   for (let index = 0; index < views.length; index += batch) batches.push(views.slice(index, index + batch));
   let failed = 0;
+  let requests = 0;
   let last = 0;
-  const answers = await mapLimit(batches, ai.concurrency ?? 1, async (group) => {
+  const ask = async (group) => {
     if (ai.minIntervalMs) {
       const wait = last + ai.minIntervalMs - Date.now();
       last = Math.max(Date.now(), last + ai.minIntervalMs);
       if (wait > 0) await new Promise((done) => setTimeout(done, wait));
     }
+    requests++;
     const prompt = `Steps, one image each, in this order:\n${JSON.stringify(group.map(({ step }) => describe(report, step)), null, 1)}`;
+    const { steps } = await generateJson({ model: ai.model, system: visionSystem, prompt, schema: visionSchema, images: group.map(({ file }) => file), timeoutMs: 600_000, maxOutputTokens: 400 * group.length });
+    return steps;
+  };
+  const answers = await mapLimit(batches, ai.concurrency ?? 1, async (group) => {
     try {
-      const { steps } = await generateJson({ model: ai.model, system: visionSystem, prompt, schema: visionSchema, images: group.map(({ file }) => file), timeoutMs: 600_000, maxOutputTokens: 400 * group.length });
-      return steps;
+      return await ask(group);
     } catch (error) {
       failed++;
       log(`Vision check failed for steps ${group.map(({ step }) => step.number).join(", ")}: ${error.message}`);
-      return [];
+      if (group.length === 1) return [];
+      // Small local models often cannot answer for several images at once, but can for one, so the
+      // steps of a failed batch are asked again one at a time.
+      const single = [];
+      for (const view of group) {
+        try {
+          single.push(...await ask([view]));
+        } catch (retry) {
+          failed++;
+          log(`Vision check failed for step ${view.step.number}: ${retry.message}`);
+        }
+      }
+      return single;
     }
   });
   report.checks = report.checks.filter((check) => !check.id?.startsWith("ai-vision-"));
@@ -163,10 +180,10 @@ export async function runVision(report, reportPath, ai, { batch = 4, log = conso
     }
   }
   report.vision = {
-    model: ai.label, steps: views.length, requests: batches.length, failedRequests: failed, batch,
+    model: ai.label, steps: views.length, requests, failedRequests: failed, batch,
     orderAgreesWithPositions: agree, orderDisagreesWithPositions: disagree, durationMs: Date.now() - started,
   };
-  log(`Vision check: ${views.length} steps in ${batches.length} requests, ${failed} failed, ${Math.round(report.vision.durationMs / 1000)} s.`);
+  log(`Vision check: ${views.length} steps in ${requests} requests, ${failed} failed, ${Math.round(report.vision.durationMs / 1000)} s.`);
   return report.vision;
 }
 

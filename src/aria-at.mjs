@@ -538,7 +538,7 @@ async function main() {
   const { values } = parseArgs({ options: {
     "aria-at": { type: "string" }, at: { type: "string" }, output: { type: "string", default: "results/aria-at" },
     plans: { type: "string" }, limit: { type: "string" }, reports: { type: "string" }, "save-reports": { type: "string" },
-    rejudge: { type: "string" }, "ai-provider": { type: "string" }, "ai-model": { type: "string" }, "ai-batch": { type: "string", default: "6" }, browser: { type: "string", default: "chromium" }, "quiet-ms": { type: "string", default: "1000" }, "max-ms": { type: "string", default: "6000" },
+    rejudge: { type: "string" }, "ai-provider": { type: "string" }, "ai-model": { type: "string" }, "ai-batch": { type: "string", default: "6" }, browser: { type: "string", default: "chromium" }, "quiet-ms": { type: "string", default: "1000" }, "max-ms": { type: "string", default: "6000" }, thresholds: { type: "string" },
   } });
   if (values.rejudge) return rejudge(values.rejudge, values);
   if (!values["aria-at"]) throw new Error("Pass --aria-at with the path of a w3c/aria-at checkout.");
@@ -634,6 +634,18 @@ async function main() {
   const label = values.browser === "safari" ? `${at}-safari` : at;
   const summary = await finish({ at, label, rows, meta, browserName, output: values.output });
   process.exitCode = summary.captured === 0 ? 2 : 0;
+  // A full run must not score below the agreed thresholds; a run limited to some plans is not compared.
+  if (values.thresholds && !wanted && limit === Infinity) {
+    const failures = belowThresholds(summary, JSON.parse(await readFile(values.thresholds, "utf8"))[label]);
+    for (const failure of failures) console.log(`ACCURACY_GATE ${label}: ${failure}`);
+    if (failures.length) process.exitCode = 1;
+    else console.log(`ACCURACY_GATE ${label}: at or above every threshold.`);
+  }
+}
+
+export function belowThresholds(summary, thresholds = {}) {
+  return Object.entries(thresholds).filter(([key, minimum]) => typeof summary[key] !== "number" || summary[key] < minimum)
+    .map(([key, minimum]) => `${key} is ${typeof summary[key] === "number" ? summary[key].toFixed(3) : "missing"}, below ${minimum}.`);
 }
 
 // Writes the JSON, the Markdown table, and the log lines for one reader.

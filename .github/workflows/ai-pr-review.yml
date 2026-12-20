@@ -19,6 +19,7 @@ jobs:
     continue-on-error: true
     env:
       A11Y_REVIEW_MODELS: ${{ vars.A11Y_REVIEW_MODELS || 'ollama:qwen2.5-coder:7b,ollama:llama3.1:8b' }}
+      A11Y_REVIEW_MAX_CHUNKS: ${{ vars.A11Y_REVIEW_MAX_CHUNKS || '12' }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       OLLAMA_CONTEXT_LENGTH: "8192"
@@ -38,6 +39,8 @@ jobs:
         if: contains(env.A11Y_REVIEW_MODELS, 'ollama:')
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
+          # The installer starts Ollama as a service with its default 4096-token context; run our own instead.
+          sudo systemctl stop ollama 2>/dev/null || true
           (OLLAMA_CONTEXT_LENGTH=8192 ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &)
           for attempt in $(seq 1 30); do curl -sf http://127.0.0.1:11434/api/version && break; sleep 2; done
           for spec in $(echo "$A11Y_REVIEW_MODELS" | tr ',' ' '); do

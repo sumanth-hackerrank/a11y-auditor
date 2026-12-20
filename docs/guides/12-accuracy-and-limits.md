@@ -14,22 +14,23 @@ Expect about two thirds of the faults on a new page. The last row shows that the
 
 ## Speech compared with people
 
-Measured on 19 December 2026 with the [accuracy run](../11-accuracy-and-ai.md) on GitHub's runners, against final W3C ARIA-AT results for every Tab and Shift+Tab scenario. As in ARIA-AT's own scores, only must and should assertions count.
+Measured on 19 December 2026 (latest runs) with the [accuracy run](../11-accuracy-and-ai.md) on GitHub's runners, against final W3C ARIA-AT results for every Tab and Shift+Tab scenario. As in ARIA-AT's own scores, only must and should assertions count.
 
 | Measure | NVDA and Chrome, 91 scenarios | VoiceOver and Chromium, 83 scenarios | VoiceOver and Safari on macOS 26, 83 scenarios |
 | --- | --- | --- | --- |
-| Words of the human output also captured | 100% | 94% | 91% |
+| Words of the human output also captured | 100% | 94% | 97% |
 | Phrase checks that agree with the person, on their own output | 100% of 315 | 99% of 281 | 99% of 281 |
-| Phrase checks that agree with the person, on the automated capture | 100% of 315 | 97% of 281 | 95% of 281 |
+| Phrase checks that agree with the person, on the automated capture | 100% of 315 | 97% of 281 | 99% of 281 |
+| Free AI judge (Ollama qwen2.5:7b) agreeing with the person, where the phrase checks also judged | not yet measured | 94% of 279 | not yet measured |
 
 What is left:
 
 - **People's verdicts that contradict their own recorded output**: 3 VoiceOver assertions. For example, the person recorded "Regular crust radio button, 1 of 3" and marked "Regular crust" as not conveyed.
 - **Chromium differences**: in Chromium, VoiceOver leaves out group names such as "Sandwich Condiments" and says "collapsed" on menu buttons, which it does not in Safari. The Safari run has none of these.
-- **Safari key handling**: in 6 Safari scenarios, Tab skipped links inside a disclosure or tab panel, or Shift+Tab from the first radio button moved to the next one. These are why Safari captures fewer words than Chromium overall, although it matches people better wherever the keys behave the same.
+- **Safari key handling**: in an earlier Safari run, Tab skipped links inside a disclosure or tab panel in 6 scenarios, or Shift+Tab from the first radio button moved to the next one. After Safari's start was made to retry, the latest run had none of these, and no misses from the capture at all. If they come back, the accuracy gate in CI reports it.
 - **VoiceOver phrases spoken quickly**: sampling VoiceOver's last phrase can miss a short phrase such as "Entering … table", or a group name spoken late.
 
-## Correct results## Correct results
+## Correct results
 
 - In a check with real speech on 17 websites, 24 of 31 reported failures were clearly audible. In 5 others the visible text was still spoken, so they mainly affect voice control. In 2, VoiceOver said something useful although the label was missing.
 - The custom rules wrongly failed none of 418 correct W3C cases after fixes. The first run wrongly failed 3.
@@ -50,3 +51,7 @@ These figures are from before the keyboard pass was added.
 ## What needs a person
 
 Whether text matches its image, whether names, headings, and titles are descriptive, whether a different reading order changes the meaning, captions and transcripts, color as the only cue, zoom and reflow, timing, and gestures. NVDA reads whole pages on Windows, but gives no positions, so check the reading order of layouts with VoiceOver or by hand.
+
+## The AI judge
+
+The free AI judge is a second opinion and never decides a result. With the instructions that let it say "cannot tell from speech", Ollama's qwen2.5:7b agreed with the people who recorded ARIA-AT results on 94% of the 279 VoiceOver assertions that the phrase checks also judged (91% of all 292 it judged), up from 86% before. The phrase checks score 97% on the same scenarios, so the scripted checks stay in charge.

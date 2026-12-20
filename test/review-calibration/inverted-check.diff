@@ -1,0 +1,15 @@
+diff --git a/src/fetch-results.mjs b/src/fetch-results.mjs
+--- a/src/fetch-results.mjs
++++ b/src/fetch-results.mjs
+@@ -1,3 +1,12 @@
+ const endpoint = "https://example.test/api";
+ 
++// Reads the published results, and throws when the server answers with an error.
++export async function fetchResults(id) {
++  const response = await fetch(`${endpoint}/results/${encodeURIComponent(id)}`);
++  if (response.ok) {
++    throw new Error(`The server answered ${response.status}.`);
++  }
++  return response.json();
++}
++

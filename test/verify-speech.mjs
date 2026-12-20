@@ -33,8 +33,8 @@ const patterns = {
   "sr-language-part": [`<p>${long}.</p>`, `<p lang="es">${long}.</p><p>The word siesta and the name Los Angeles are fine in this sentence for you.</p>`],
   "sr-language-page": [`<p>${long}. ${long}.</p>`, "<p>This is the page that you read with a screen reader, and it is in the language that the page declares for you.</p>", "fr"],
 };
-// Seeded in verify-interact.mjs, or in the patterns above.
-const interactRules = ["sr-abbreviation", "sr-decorative-alt", "sr-link-as-button", "sr-no-bypass", "sr-opened-silently", "sr-dialog-role",
+// Seeded in verify-interact.mjs, in the practice site that npm run selftest checks, or in the patterns above.
+const interactRules = ["sr-message-silent", "nav-ambiguous-links", "sr-abbreviation", "sr-decorative-alt", "sr-link-as-button", "sr-no-bypass", "sr-opened-silently", "sr-dialog-role",
   "sr-dialog-focus", "sr-form-message-silent", "sr-error-not-identified", "sr-reading-jump", "sr-text-not-read", "sr-control-not-read", "sr-read-without-name", "sr-image-not-read", ...Object.keys(speechRules).filter((rule) => rule.startsWith("kb-")), ...Object.keys(patterns).map((key) => key.split(" ")[0])];
 const browser = await chromium.launch();
 async function scan(query, prepare) {

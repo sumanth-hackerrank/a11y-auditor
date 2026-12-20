@@ -1,0 +1,15 @@
+diff --git a/src/verdict.mjs b/src/verdict.mjs
+--- a/src/verdict.mjs
++++ b/src/verdict.mjs
+@@ -2,5 +2,13 @@ export const codes = { pass: 0, fail: 1 };
+ 
+ export function exitCode(report) {
+-  return codes[report.result] ?? 2;
++  let code = 0;
++  for (const check of report.checks) {
++    if (check.result = "fail") {
++      code = 1;
++    }
++  }
++  return code;
+ }

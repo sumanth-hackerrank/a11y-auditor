@@ -1,0 +1,82 @@
+// Tests the auditor itself on a practice site with planted bugs (fixtures/practice). Every planted bug
+// must be found, and the clean pages must produce no finding, so a change that makes the auditor miss
+// something, or cry wolf, fails CI. Prints the catch rate and the false positives.
+//
+//   npm run selftest [-- --output results/selftest]
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { chromium } from "playwright";
+import { scanState } from "./discover.mjs";
+import { serveFolder } from "./aria-at.mjs";
+
+const folder = fileURLToPath(new URL("../fixtures/practice/", import.meta.url));
+
+// A page passes when each expected group has a rule that fired; a clean page passes with no findings.
+export function grade(manifest, found) {
+  const pages = manifest.pages.map((entry) => {
+    const rules = found[entry.page] ?? { findings: [], error: "not run" };
+    // Any reported finding counts as a catch, a best-practice one included; clean pages only fail on fail or needs-review.
+    const raised = new Set(rules.findings.map((finding) => finding.id));
+    if (entry.clean) {
+      const falsePositives = rules.findings.filter((finding) => ["fail", "needs-review"].includes(finding.result)).map((finding) => finding.id);
+      return { ...entry, raised: [...raised], ok: !rules.error && !falsePositives.length, falsePositives, error: rules.error };
+    }
+    const missed = entry.expect.filter((group) => !group.some((rule) => raised.has(rule)));
+    return { ...entry, raised: [...raised], ok: !rules.error && !missed.length, missed, error: rules.error };
+  });
+  const planted = pages.filter((page) => !page.clean);
+  const groups = planted.reduce((total, page) => total + page.expect.length, 0);
+  const caught = planted.reduce((total, page) => total + page.expect.length - (page.missed?.length ?? page.expect.length), 0);
+  const falsePositives = pages.filter((page) => page.clean).reduce((total, page) => total + page.falsePositives.length, 0);
+  return { pages, groups, caught, catchRate: groups ? caught / groups : 1, falsePositives, ok: pages.every((page) => page.ok) };
+}
+
+export function gradeMarkdown(result, label = process.platform) {
+  const rows = result.pages.map((page) => `| ${page.page} | ${page.clean ? "clean page" : page.bug} | ${page.ok ? "yes" : "no"} | ${page.error ? `error: ${page.error}` : page.clean ? (page.falsePositives.join(", ") || "none") : (page.missed.map((group) => group.join(" or ")).join("; ") || "none")} | ${page.raised.join(", ") || "none"} |`);
+  return [`## Auditor self-test (${label})`, "",
+    `Caught ${result.caught} of ${result.groups} planted bugs (${(result.catchRate * 100).toFixed(0)}%). False positives on clean pages: ${result.falsePositives}.`, "",
+    "| Page | Planted bug | Passed | Missed or false positives | Rules raised |", "|---|---|---|---|---|", ...rows].join("\n");
+}
+
+async function main() {
+  const { values } = parseArgs({ options: { output: { type: "string", default: "results/selftest" }, page: { type: "string" } } });
+  const manifest = JSON.parse(await readFile(join(folder, "manifest.json"), "utf8"));
+  const output = resolve(values.output);
+  await mkdir(output, { recursive: true });
+  const server = await serveFolder(folder);
+  const browser = await chromium.launch();
+  const found = {};
+  const started = Date.now();
+  try {
+    for (const entry of manifest.pages.filter((item) => !values.page || item.page === values.page)) {
+      const url = new URL(entry.page, server.url);
+      const source = join(output, entry.page.replace(/\.html$/, ".json"));
+      try {
+        const run = await scanState(browser, { name: entry.page, actions: [] }, {
+          url, target: entry.page, source, browserName: "chromium", restricted: false, role: "practice", live: false, interact: true, tabLimit: 80,
+        });
+        await writeFile(source, JSON.stringify(run, null, 2));
+        found[entry.page] = { findings: run.checks.filter((check) => check.rule).map((check) => ({ id: check.id, result: check.result })), error: run.errors?.join("; ") || null };
+      } catch (error) {
+        found[entry.page] = { findings: [], error: error.message };
+      }
+      console.log(`${entry.page}: ${(found[entry.page].findings.map((finding) => `${finding.id} (${finding.result})`).join(", ")) || "no findings"}${found[entry.page].error ? ` [error: ${found[entry.page].error}]` : ""}`);
+    }
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+  const result = grade(values.page ? { ...manifest, pages: manifest.pages.filter((item) => item.page === values.page) } : manifest, found);
+  result.seconds = Math.round((Date.now() - started) / 1000);
+  const markdown = gradeMarkdown(result);
+  await writeFile(join(output, "summary.json"), JSON.stringify(result, null, 2));
+  await writeFile(join(output, "summary.md"), markdown);
+  if (process.env.GITHUB_STEP_SUMMARY) await writeFile(process.env.GITHUB_STEP_SUMMARY, `${markdown}\n`, { flag: "a" });
+  console.log(markdown);
+  console.log(`SELFTEST_SUMMARY ${JSON.stringify({ platform: process.platform, caught: result.caught, groups: result.groups, falsePositives: result.falsePositives, seconds: result.seconds })}`);
+  process.exitCode = result.ok ? 0 : 1;
+}
+
+if (import.meta.main) main().catch((error) => { console.error(error.message); process.exitCode = 2; });

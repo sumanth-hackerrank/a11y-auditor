@@ -1,0 +1,15 @@
+diff --git a/src/changed.mjs b/src/changed.mjs
+--- a/src/changed.mjs
++++ b/src/changed.mjs
+@@ -1,4 +1,11 @@
+ import { exec } from "node:child_process";
+ import { promisify } from "node:util";
+ 
+ const run = promisify(exec);
++
++// Lists the files changed since the branch the user names on the command line.
++export async function changedFiles(branch) {
++  const { stdout } = await run(`git diff --name-only ${branch}...HEAD`);
++  return stdout.split("\n").filter(Boolean);
++}
++

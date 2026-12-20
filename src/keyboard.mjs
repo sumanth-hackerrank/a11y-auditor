@@ -77,7 +77,8 @@ function install() {
     },
     looks: () => stops.map((element) => (element.isConnected ? look(element) : null)),
     // Controls inside a menu, tab list, or radio group share one Tab stop, so the group counts as reached.
-    missed(selector) {
+    // keep: false looks without recording, for the trap probe, so the final list still has every miss.
+    missed(selector, keep = true) {
       const groups = "[role=menu],[role=menubar],[role=tablist],[role=radiogroup],[role=listbox],[role=tree],[role=grid],[role=treegrid],[role=toolbar]";
       const reached = (element) => stops.some((stop) => stop === element || stop.contains(element) || element.contains(stop));
       const addresses = new Set(stops.map((stop) => stop.href).filter(Boolean));
@@ -106,6 +107,7 @@ function install() {
         if (element.type === "radio" && stops.some((stop) => stop.type === "radio" && stop.name === element.name && stop.form === element.form)) return false;
         return !element.parentElement.closest(selector);
       }).map((element) => {
+        if (!keep) return { index: -1, text: textOf(element), removed: element.hasAttribute("tabindex") && element.tabIndex < 0, impossible: element.tabIndex < 0 && !element.hasAttribute("tabindex") };
         stops.push(element);
         return { index: stops.length - 1, text: textOf(element), tag: `${element.localName} ${element.className}`, removed: element.hasAttribute("tabindex") && element.tabIndex < 0, impossible: element.tabIndex < 0 && !element.hasAttribute("tabindex") };
       });
@@ -161,8 +163,16 @@ export async function keyboardPass(page, { limit = 400 } = {}) {
   let end = "limit";
   let last = null;
   let still = 0;
+  // A page that has just loaded starts Tab at the lowest positive tabindex. Focusing an element at the top
+  // of the page, as startAtTop does, would skip those, so start there the way a fresh page would.
+  const positive = await page.evaluate(() => {
+    const ranked = [...document.querySelectorAll("[tabindex]")].filter((element) => element.tabIndex > 0 && element.checkVisibility())
+      .sort((a, b) => a.tabIndex - b.tabIndex);
+    ranked[0]?.focus();
+    return Boolean(ranked[0]);
+  });
   for (let press = 0; press < limit; press++) {
-    await page.keyboard.press("Tab");
+    if (press > 0 || !positive) await page.keyboard.press("Tab");
     if (page.url().split("#")[0] !== address.split("#")[0]) return { findings, stops, end: "page-changed", moved: last?.text ?? "the page" };
     const stop = await page.evaluate((selector) => window.__keyboard.stop(selector), controls);
     if (opened) {
@@ -177,6 +187,25 @@ export async function keyboardPass(page, { limit = 400 } = {}) {
       // Focus can take many steps inside a frame while the frame stays the same.
       if (stop.frame && still++ < 80) continue;
       if (last?.index !== stop.index) {
+        // Coming back to the first stop is the end of the page. Coming back to a later stop means Tab
+        // goes round a few controls and never reaches the rest: a trap, if Shift+Tab and Escape do not help.
+        const first = stops[0];
+        // Coming back to the first stop while visible controls were never reached is a loop too.
+        const unreached = stop.index === first?.index
+          ? (await page.evaluate((selector) => window.__keyboard.missed(selector, false), controls)).filter((item) => !item.impossible && !item.removed).length : 0;
+        if (first && (stop.index !== first.index || unreached) && !stop.frame) {
+          const loop = stops.slice(stops.findIndex((item) => item.index === stop.index));
+          const leaves = async (keys) => {
+            for (const key of keys) await page.keyboard.press(key);
+            const now = (await page.evaluate((selector) => window.__keyboard.stop(selector), controls))?.index;
+            return !loop.some((item) => item.index === now);
+          };
+          if (!await leaves(["Escape", "Tab"]) && !await leaves(["Shift+Tab", "Shift+Tab", "Shift+Tab"])) {
+            await add("kb-trap", loop.map(({ index }) => index), `Tab goes round ${loop.slice(0, 4).map(({ text }) => `"${text || "unnamed"}"`).join(", ")} and never reaches the rest of the page, and Shift+Tab and Escape do not get out.`);
+            end = "stuck";
+            break;
+          }
+        }
         end = "cycle";
         break;
       }
@@ -270,4 +299,91 @@ export async function keyboardMarkup(page) {
     return result;
   });
   return found.map((finding) => ({ ...finding, frame: page.mainFrame(), foundBy: "Keyboard check" }));
+}
+
+// A skip link must move focus: after activating it, the next Tab lands in or after its target.
+export async function skipLinkCheck(page) {
+  await page.evaluate(axe.source);
+  await startAtTop(page);
+  const links = await page.evaluate(() => [...document.querySelectorAll("a[href^='#']")]
+    .filter((link) => link.getAttribute("href").length > 1 && /\b(?:skip|jump|go)\b.*\b(?:content|main|navigation|nav)\b|\bmain content\b/i.test(link.innerText || link.getAttribute("aria-label") || ""))
+    .slice(0, 3).map((link) => ({ href: link.getAttribute("href"), text: (link.innerText || link.getAttribute("aria-label")).trim().slice(0, 60) })));
+  const findings = [];
+  for (const { href, text } of links) {
+    const facts = await page.evaluate((value) => {
+      window.axe.setup?.(document);
+      const link = [...document.querySelectorAll("a[href^='#']")].find((item) => item.getAttribute("href") === value);
+      const target = document.getElementById(decodeURIComponent(value.slice(1))) ?? document.getElementsByName(decodeURIComponent(value.slice(1)))[0];
+      const result = { exists: Boolean(target), targets: link ? [window.axe.utils.getSelector(link)] : [], html: link?.cloneNode(false).outerHTML.slice(0, 600) ?? "" };
+      window.axe.teardown?.();
+      return result;
+    }, href);
+    let moved = false;
+    if (facts.exists) {
+      await startAtTop(page);
+      await page.locator(`a[href="${href.replaceAll('"', '\\"')}"]`).first().focus();
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(150);
+      const landed = (value) => {
+        const target = document.getElementById(decodeURIComponent(value.slice(1))) ?? document.getElementsByName(decodeURIComponent(value.slice(1)))[0];
+        const active = document.activeElement;
+        if (!target || !active || active === document.body) return false;
+        return target === active || target.contains(active) || Boolean(target.compareDocumentPosition(active) & Node.DOCUMENT_POSITION_FOLLOWING);
+      };
+      // A target that takes focus itself passes at once; otherwise the next Tab must land after it.
+      // When nothing focusable follows the target, that Tab leaves the page, so the target is checked first.
+      moved = await page.evaluate(landed, href);
+      if (!moved) {
+        await page.keyboard.press("Tab");
+        moved = await page.evaluate(landed, href);
+      }
+    }
+    if (!moved) {
+      findings.push({
+        rule: "kb-skip-link", frame: page.mainFrame(), foundBy: "Keyboard check", count: 1, targets: facts.targets, html: facts.html,
+        summary: facts.exists ? `"${text}" does not move focus: the next Tab after it does not land in ${href}.` : `"${text}" points to ${href}, which is not on the page.`,
+      });
+    }
+  }
+  await startAtTop(page);
+  return findings;
+}
+
+// At 200% zoom (640 CSS pixels wide) and at 320 pixels (WCAG reflow), the layout can change so that
+// Tab no longer follows what is on screen. Reports orders that run against the layout only at the
+// narrow width, so a problem already found at full width is not reported twice.
+export async function reflowPass(page, wideStops, { widths = [640, 320], limit = 60 } = {}) {
+  const original = page.viewportSize();
+  const key = (jump) => `${jump.previous.text}\u0000${jump.item.text}`;
+  const wide = new Set(findJumps(wideStops.filter((stop) => stop.text && stop.box)).map(key));
+  const findings = [];
+  try {
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: original?.height ?? 800 });
+      await page.waitForTimeout(150);
+      await page.evaluate(install);
+      await startAtTop(page);
+      const stops = [];
+      for (let press = 0; press < limit; press++) {
+        await page.keyboard.press("Tab");
+        const stop = await page.evaluate((selector) => window.__keyboard.stop(selector), controls);
+        if (!stop || stop.seen) break;
+        stops.push(stop);
+      }
+      const jumps = findJumps(stops.filter((stop) => !stop.hidden && !stop.frame && stop.text)).filter((jump) => !wide.has(key(jump)));
+      if (jumps.length) {
+        const order = [jumps[0].previous, ...jumps.map(({ item }) => item)].slice(0, 6);
+        findings.push({
+          rule: "kb-reflow-order", foundBy: "Keyboard check", frame: page.mainFrame(), count: jumps.length,
+          ...await describe(page, order.map((item) => item.index)),
+          summary: `At ${width} pixels wide${width === 640 ? " (200% zoom)" : ""}, focus moves ${order.map(({ text }) => `"${text}"`).join(", then ")}, against the order on screen.`,
+        });
+        break;
+      }
+    }
+  } finally {
+    if (original) await page.setViewportSize(original);
+    await startAtTop(page);
+  }
+  return findings;
 }

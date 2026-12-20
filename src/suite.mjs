@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
@@ -7,6 +7,8 @@ import { readJson, writeJson } from "./files.mjs";
 import { writeHtmlReport } from "./reporting.mjs";
 import { writeViolations } from "./violations.mjs";
 import { createAuditSession, runAudit } from "./audit.mjs";
+import { inShard } from "./shard.mjs";
+import { appendHistory } from "./history.mjs";
 
 const text = z.string().trim().min(1);
 const suiteSchema = z.strictObject({
@@ -37,16 +39,31 @@ try {
       "speech-ms": { type: "string" },
       "status-ms": { type: "string" },
       "ready-ms": { type: "string" },
+      "quiet-ms": { type: "string" },
       "private-evidence": { type: "boolean" },
       "keep-cookies": { type: "boolean" },
       "deny-permissions": { type: "boolean" },
+      shard: { type: "string" },
+      baselines: { type: "string" },
+      history: { type: "string" },
+      "update-baseline": { type: "boolean" },
+      cases: { type: "string" },
     },
   });
   const configPath = resolve(values.config);
   const relativeToConfig = (path) => resolve(dirname(configPath), path);
   const suite = suiteSchema.parse(await readJson(configPath));
-  const selected = suite.cases.filter(({ role }) => !values.role || role === values.role);
-  if (selected.length === 0) throw new Error(`No cases matched role "${values.role}".`);
+  const wanted = values.cases && values.cases !== "all" ? new Set(values.cases.split(",").map((id) => id.trim()).filter(Boolean)) : null;
+  const unknown = wanted ? [...wanted].filter((id) => !suite.cases.some((entry) => entry.id === id)) : [];
+  if (unknown.length) throw new Error(`No suite case is called ${unknown.map((id) => `"${id}"`).join(", ")}.`);
+  const matching = suite.cases.filter(({ role, id }) => (!values.role || role === values.role) && (!wanted || wanted.has(id)));
+  if (!matching.length) throw new Error(`No cases matched${values.role ? ` role "${values.role}"` : ""}${wanted ? " the --cases list" : ""}.`);
+  const selected = inShard(matching, values.shard);
+  // More machines than cases leaves some shards with nothing to do, which is fine.
+  if (selected.length === 0) {
+    console.log("No cases for this shard.");
+    process.exit(0);
+  }
 
   const entries = [];
   const statuses = [];
@@ -63,6 +80,7 @@ try {
           "storage-state": entry.storageState && relativeToConfig(entry.storageState),
           "share-url": entry.shareUrl, "artifact-base-url": entry.artifactBaseUrl,
           "mac-driver": values["mac-driver"], "browser-only": values["browser-only"],
+          baseline: values.baselines && join(values.baselines, `${entry.id}.json`), "update-baseline": values["update-baseline"],
         }, session);
         statuses.push(audit.code);
         run = audit.report;
@@ -86,12 +104,13 @@ try {
     name: suite.name,
     result,
     runs: entries.map(({ source, run }) => ({
-      case: run.case, role: run.role, reader: run.screenReader, result: run.result, evidence: relative(resolve(values.output), source),
+      case: run.case, role: run.role, reader: run.screenReader, result: run.result, evidence: relative(resolve(values.output), source).split(sep).join("/"),
     })),
   });
   const htmlPath = join(values.output, "index.html");
   const workbook = await writeViolations(join(values.output, "violations.xlsx"), entries);
-  await writeHtmlReport(htmlPath, entries, suite.name, { workbook });
+  const history = values.history ? await appendHistory(resolve(values.history), entries.map(({ run }) => run)) : [];
+  await writeHtmlReport(htmlPath, entries, suite.name, { workbook, history });
   console.log(`Suite ${result}. Open ${resolve(htmlPath)}. Evidence index ${summaryPath}.`);
   process.exitCode = ["runner-error", "incomplete"].includes(result) ? 2 : result === "fail" ? 1 : 0;
 } catch (error) {

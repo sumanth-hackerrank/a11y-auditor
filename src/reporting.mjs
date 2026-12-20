@@ -3,6 +3,7 @@ import { evidenceBundle } from "./bundle.mjs";
 import { readScreenshot } from "./screenshot.mjs";
 import { writeText } from "./files.mjs";
 import { speechCheckpoints } from "./speech-rules.mjs";
+import { historyFor, trendChart } from "./history.mjs";
 
 const escape = (value) => String(value ?? "—").replace(/[&<>"']/g, (char) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -158,7 +159,7 @@ async function renderStop(step, check, source) {
     ${check?.accessibleSnapshot ? `<p class="quiet">${escape(check.accessibleSnapshot.split("\n")[0].replace(/^- /, ""))}</p>` : ""}</li>`;
 }
 
-async function renderRun({ run, source }, index) {
+async function renderRun({ run, source }, index, history = []) {
   const prefix = `run-${index + 1}`;
   const navigation = run.navigation ?? [];
   const checks = run.checks ?? [];
@@ -173,6 +174,14 @@ async function renderRun({ run, source }, index) {
   const journey = others.filter((step) => step.result !== "observed");
   const checksAt = (step) => checks.filter((check) => check.step === step.number && !check.rule);
   const pending = checks.filter((check) => !check.rule && !steps.has(check.step));
+  const trend = trendChart(historyFor(history, run));
+  const lists = run.quickNav && typeof run.quickNav === "object" ? run.quickNav : null;
+  const listTable = (caption, rows, headers) => rows.length ? `<details><summary>${escape(caption)} (${rows.length})</summary><table><caption>${escape(caption)}</caption><thead><tr>${headers.map((name) => `<th scope="col">${escape(name)}</th>`).join("")}</tr></thead><tbody>${rows.slice(0, 200).map((row) => `<tr>${row.map((cell) => `<td>${escape(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table></details>` : `<p>${escape(caption)}: none.</p>`;
+  const quickNav = lists ? `<section class="group" id="${prefix}-lists"><h3 tabindex="-1">Screen reader lists</h3><p class="quiet">What VoiceOver's rotor and NVDA's elements list show for this page, out of context.</p>
+    ${listTable("Headings", lists.headings.map((item) => [`Level ${item.level}`, item.text || "(empty)"]), ["Level", "Text"])}
+    ${listTable("Links", lists.links.map((item) => [item.text || "(no name)", item.href ?? ""]), ["Name", "Goes to"])}
+    ${listTable("Form fields", lists.fields.map((item) => [item.text || "(no name)", item.role]), ["Name", "Role"])}
+    ${listTable("Landmarks", lists.landmarks.map((item) => [item.role, item.text || ""]), ["Role", "Name"])}</section>` : "";
   const maps = run.focusMap ?? [];
   const mapsHtml = (await Promise.all(maps.map(async (segment) => {
     const where = segment.dialog ? `with the dialog "${segment.dialog}" open` : segment.url ? `at ${segment.url}` : "";
@@ -184,6 +193,7 @@ async function renderRun({ run, source }, index) {
     }
   }))).join("");
   const { contents, html } = await renderFindings(findings, steps, source, prefix);
+  if (trend) contents.unshift({ anchor: `${prefix}-trend`, title: "Trend", count: historyFor(history, run).length });
   const journeyHtml = (await Promise.all(journey.map((step) => renderStep(step, checksAt(step), source, titles)))).join("");
   const stopsHtml = (await Promise.all(stops.map((step) => renderStop(step, checksAt(step)[0], source)))).join("");
   const coverage = run.checkpoints ?? [];
@@ -191,6 +201,7 @@ async function renderRun({ run, source }, index) {
   if (journey.length) contents.push({ anchor: `${prefix}-journey`, title: "Keyboard journey", count: journey.length });
   if (stops.length) contents.push({ anchor: `${prefix}-stops`, title: "Keyboard path", count: stops.length });
   if (maps.length) contents.push({ anchor: `${prefix}-map`, title: "Focus order map", count: maps.length });
+  if (lists) contents.push({ anchor: `${prefix}-lists`, title: "Screen reader lists", count: lists.headings.length + lists.links.length + lists.fields.length + lists.landmarks.length });
   if (run.heard?.length) contents.push({ anchor: `${prefix}-heard`, title: `Order read by ${run.screenReader === "nvda" ? "NVDA" : "VoiceOver"}`, count: run.heard.length });
   contents.push({ anchor: `${prefix}-coverage`, title: "Checkpoint coverage", count: coverage.length });
   const body = `<section class="run" id="${prefix}" aria-labelledby="${prefix}-title">
@@ -199,7 +210,9 @@ async function renderRun({ run, source }, index) {
       ${run.fault ? `<p>Injected fixture fault: ${escape(run.fault)}</p>` : ""}
       ${run.errors?.length ? `<div class="alert"><h3>The run had errors</h3>${list(run.errors, "ul")}</div>` : ""}
     </header>
+    ${trend ? `<section class="group" id="${prefix}-trend"><h3 tabindex="-1">Trend</h3>${trend}</section>` : ""}
     ${html}
+    ${quickNav}
     ${journey.length ? `<section class="group" id="${prefix}-journey"><h3 tabindex="-1">Keyboard journey</h3><ol class="journey">${journeyHtml}</ol></section>` : ""}
     ${stops.length ? `<section class="group" id="${prefix}-stops"><h3 tabindex="-1">Keyboard path</h3><p class="quiet">Each Tab stop in order. These are recorded, not judged.</p><ol class="stops">${stopsHtml}</ol></section>` : ""}
     ${mapsHtml ? `<section class="group" id="${prefix}-map"><h3 tabindex="-1">Focus order map</h3><p class="quiet">The whole page with every focused element framed and numbered. A new map starts when the page or an open dialog changes.${run.vision?.model ? ` The vision check (${escape(run.vision.model)}) looked at ${escape(run.vision.steps)} steps; its findings are advisory.` : run.vision?.skipped ? ` The vision check was skipped: ${escape(run.vision.skipped)}` : ""}</p>${mapsHtml}</section>` : ""}
@@ -253,7 +266,7 @@ summary{cursor:pointer;font-size:.9rem;color:var(--accent);width:fit-content;max
 .check{padding:.7rem 0;border-bottom:1px solid var(--line)}dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.2rem .9rem;font-size:.9rem;margin:.4rem 0}dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}
 .stops{display:grid;grid-template-columns:repeat(auto-fill,minmax(13rem,1fr));gap:.8rem}.stop{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:.8rem;font-size:.9rem;overflow-wrap:anywhere}.stop .element{height:7rem;align-items:center;margin-bottom:.5rem}.stop .element img{max-height:7rem}
 .heard{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:1rem 1.2rem 1rem 3.4rem;font-size:.94rem}.heard li{padding:.15rem 0;overflow-wrap:anywhere}.badge.new{background:var(--info-bg);color:var(--info-ink)}.alert{background:var(--fail-bg);color:var(--fail-ink);border-radius:8px;padding:.8rem 1rem;margin-top:.8rem}.alert h3{font-size:1rem}.alert ul{padding-left:1.2rem}
-table{width:100%;border-collapse:collapse;text-align:left;font-size:.92rem;background:var(--panel)}caption{text-align:left;font-weight:650;padding:.5rem 0}th,td{border-bottom:1px solid var(--line);padding:.45rem .6rem;vertical-align:top}tbody th{font-weight:500}
+table{width:100%;border-collapse:collapse;text-align:left;font-size:.92rem;background:var(--panel)}caption{text-align:left;font-weight:650;padding:.5rem 0}th,td{border-bottom:1px solid var(--line);padding:.45rem .6rem;vertical-align:top;overflow-wrap:anywhere}.group table{table-layout:fixed}tbody th{font-weight:500}
 @media(max-width:62rem){.layout{grid-template-columns:minmax(0,1fr)}.side{position:static;max-height:none}.filters{display:flex;flex-wrap:wrap}.filters button{gap:.6rem}}
 @media(max-width:40rem){.instance,.step{grid-template-columns:minmax(0,1fr)}dl{grid-template-columns:1fr}dd{margin-bottom:.4rem}}
 @media print{.actions,.side,.skip{display:none}.layout{display:block;padding:0}body,.rule{background:#fff;color:#000}.instance,.step{break-inside:avoid}pre{max-height:none}}
@@ -327,8 +340,8 @@ function renderOverview({ pages, untested, notes, compared }, runs) {
   </section>`;
 }
 
-export async function writeHtmlReport(output, entries, title = "Accessibility audit", { workbook, overview } = {}) {
-  const runs = await Promise.all(entries.map(renderRun));
+export async function writeHtmlReport(output, entries, title = "Accessibility audit", { workbook, overview, history = [] } = {}) {
+  const runs = await Promise.all(entries.map((entry, index) => renderRun(entry, index, history)));
   const evidence = entries.map(({ run }) => run);
   const excel = workbook ? (await readFile(workbook)).toString("base64") : null;
   const bundle = workbook ? (await evidenceBundle(entries)).toString("base64") : null;

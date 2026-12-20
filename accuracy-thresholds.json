@@ -1,0 +1,6 @@
+{
+  "about": "CI fails a full ARIA-AT accuracy run that scores below these. Set at the best measured scores (December 2026), less about one assertion, so a real drop fails and normal timing noise does not. Raise them when the scores improve.",
+  "nvda": { "captureRate": 0.98, "meanRecall": 0.99, "ruleAgreementOnCapture": 0.996 },
+  "voiceover": { "captureRate": 0.98, "meanRecall": 0.935, "ruleAgreementOnCapture": 0.96 },
+  "voiceover-safari": { "captureRate": 0.95, "meanRecall": 0.9, "ruleAgreementOnCapture": 0.94 }
+}
