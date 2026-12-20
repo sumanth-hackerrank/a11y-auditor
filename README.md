@@ -273,6 +273,28 @@ A11Y_AI_PROVIDER=ollama A11Y_AI_MODEL=qwen2.5:7b A11Y_VISION_MODEL=qwen2.5vl:3b 
 
 Every pull request gets a review from several AI models (`.github/workflows/ai-pr-review.yml`). Each model reads the changed code in parts and lists real problems with a line and a fix. Findings that two or more models raise near the same line come first; findings from one model are listed for a person to judge. They are posted as one review on the pull request. By default two open models run in Ollama on the runner (`qwen2.5-coder:7b` and `llama3.1:8b`), so no key is needed. To change them, set the repository variable `A11Y_REVIEW_MODELS`, for example `ollama:qwen2.5-coder:7b,gemini:gemini-2.5-flash,groq:llama-3.3-70b-versatile`, with the matching secrets. Locally, `A11Y_REVIEW_MODELS=cli:claude,ollama:qwen2.5-coder:7b node src/pr-review.mjs --base origin/main` prints the same review. The review never blocks a merge.
 
+## Command line, MCP server, and GitHub Action
+
+The same auditor has three front doors, and all three give the same results:
+
+```bash
+# Command line, from GitHub until the package is on npm
+npx --yes github:sumanthtps/deque-a11y-auditor discover --url https://example.com
+
+# MCP server, so an AI assistant can run audits (here added to Claude Code)
+claude mcp add a11y-auditor -- npx --yes github:sumanthtps/deque-a11y-auditor mcp
+```
+
+```yaml
+# GitHub Action, in any repository's workflow
+- uses: sumanthtps/deque-a11y-auditor@main
+  with:
+    command: discover
+    url: https://staging.example.com
+```
+
+The MCP server offers seven tools: audit a page, run a test case with VoiceOver, NVDA, the virtual reader, or browser only, read a page start to end, list findings, explain a rule, list runs, and run the self-test. The Action runs on Linux, macOS (VoiceOver), and Windows (NVDA) and uploads the report. Inputs, outputs, assistant setup, and safety limits are in the [command line, MCP, and Action guide](docs/12-cli-mcp-action.md).
+
 ## Slide decks
 
 - [A short demo](docs/slides/demo.html): what the auditor does, in eleven slides.
@@ -291,6 +313,7 @@ Open either file in a browser and move with the arrow keys or the Previous and N
 7. [Discover additional violations on a site](docs/07-discovery.md)
 8. [Understand evidence and scope](docs/08-audit-evidence.md)
 9. [Measure accuracy and use the AI checks](docs/11-accuracy-and-ai.md)
+10. [Use the command line tool, the MCP server, and the GitHub Action](docs/12-cli-mcp-action.md)
 
 To test a whole site without writing test files, use the [automatic mode](docs/10-automatic-mode.md).
 

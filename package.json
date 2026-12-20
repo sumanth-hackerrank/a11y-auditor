@@ -3,6 +3,20 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "description": "Automated screen reader audits with VoiceOver and NVDA, plus axe-core, keyboard and focus checks, as a command line tool, an MCP server, and a GitHub Action.",
+  "bin": {
+    "deque-a11y-auditor": "src/cli.mjs",
+    "a11y-auditor": "src/cli.mjs"
+  },
+  "files": [
+    "src/",
+    "cases/",
+    "fixtures/",
+    "action.yml",
+    "*.json",
+    "README.md",
+    "docs/"
+  ],
   "engines": {
     "node": ">=24"
   },
@@ -21,12 +35,15 @@
     "aria-at": "node src/aria-at.mjs",
     "ai-review": "node src/ai-review.mjs",
     "vision": "node src/vision.mjs",
-    "selftest": "node src/selftest.mjs"
+    "selftest": "node src/selftest.mjs",
+    "mcp": "node src/mcp-server.mjs",
+    "cli": "node src/cli.mjs"
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "2.0.96",
     "@guidepup/guidepup": "0.41.0",
     "@guidepup/virtual-screen-reader": "0.33.0",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "ai": "6.0.351",
     "axe-core": "4.14.1",
     "jszip": "3.10.2",
