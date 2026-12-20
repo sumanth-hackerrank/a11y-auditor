@@ -59,7 +59,7 @@ Only audit sites you own or have permission to test. [Writing a journey](docs/02
 
 Every audit writes three files next to each other in `results/`:
 
-- **HTML report**: each step of the journey with a screenshot of the focused element, framed green for a pass and red for a failure; what the screen reader said; the focus order map; and findings grouped by checkpoint.
+- **HTML report**: each step of the journey with a screenshot of the focused element, framed green for a pass and red for a failure; what the screen reader said; the focus order map; findings grouped by checkpoint; and, when turned on, a [video of the run](#video-of-each-run) with captions.
 - **Excel workbook** (`*-violations.xlsx`): one row per finding in Deque's column layout, with links to screenshots. The HTML report also has a **Download Excel and screenshots** button with everything in one ZIP.
 - **JSON evidence**: everything above, for scripts and CI.
 
@@ -105,6 +105,11 @@ Environment variables, all optional:
 | `GROQ_API_KEY` | none | Groq free tier key |
 | `AI_GATEWAY_API_KEY` | none | Vercel AI Gateway key, with `A11Y_AI_MODEL` set to a gateway model ID |
 | `A11Y_PLAN_MODEL`, `A11Y_JUDGE_MODEL` | none | older names for the model, still read |
+| `A11Y_VIDEO` | `off` | video of each run: `off`, `failures` (keep it only when the run did not pass), or `all`; `--video` on `audit` and `suite` does the same |
+| `A11Y_VIDEO_SIZE` | `medium` | `small` (640x360), `medium` (960x540), `large` (1280x720), or `WIDTHxHEIGHT` up to 1920x1080; `--video-size` does the same |
+| `A11Y_VIDEO_FPS` | `10` | frames a second, 1 to 30 |
+| `A11Y_VIDEO_QUALITY` | `70` | picture quality of each frame, 10 to 100 |
+| `A11Y_VIDEO_OVERLAYS` | `auto` | step titles drawn on the video: `on`, `off`, or `auto` (off with a real screen reader, so it never reads them) |
 
 In GitHub Actions, set these under **Settings > Secrets and variables > Actions**:
 
@@ -118,6 +123,8 @@ In GitHub Actions, set these under **Settings > Secrets and variables > Actions*
 | `MAC_SR_SHARDS` | variable or run input | `2` | macOS machines that share the VoiceOver audits, one reader per machine |
 | `WINDOWS_SR_SHARDS` | variable or run input | `2` | Windows machines that share the NVDA audits, one reader per machine |
 | `SILENT_SHARDS` | variable or run input | `auto` (one per case, at most 4) | machines for browser-only audits |
+| `A11Y_VIDEO`, `A11Y_VIDEO_SIZE` | variable or run input | `all`, `medium` | video of each audited run in CI |
+| `A11Y_VIDEO_FPS`, `A11Y_VIDEO_QUALITY`, `A11Y_VIDEO_OVERLAYS` | variable | `10`, `70`, `auto` | the rest of the video settings |
 | `GEMINI_API_KEY`, `GROQ_API_KEY`, `AI_GATEWAY_API_KEY` | secret | none | only if you choose that provider |
 
 Keys belong in your shell, a local `.env` file that Git ignores, or Actions secrets. Never commit them.
@@ -177,6 +184,21 @@ npm run vision -- results/voiceover.json        # on a report you already have
 
 The model gets a view cut from the map around each step and its neighbours, sized to stay sharp, not the whole page. It looks for visible labels missing from the spoken name, visible text that was never announced, moves that look out of order, and visible groups that were not named. Focus direction is decided from positions; the model only backs that up. Its findings are advisory.
 
+## Video of each run
+
+Set `A11Y_VIDEO=all` (or `--video all`) and each audit records a video of the page while it runs, so you can watch what was tested again later:
+
+```sh
+A11Y_VIDEO=all npm run audit                      # every run
+A11Y_VIDEO=failures A11Y_VIDEO_SIZE=small npm run suite   # only runs that did not pass, smaller files
+```
+
+- **Captions** show what the screen reader said at each step, and **chapters** mark each step (a page scan has a chapter for each phase: markup, Tab order, keyboard checks, skip link, zoom). Both are embedded in the report and also saved as `.vtt` files beside the video.
+- **In the report**, the video plays with captions, and a list of every step has a time button. Each finding and each journey step has a **Watch at 0:12** button that plays the video from that moment.
+- **Size.** Videos are the largest files a run makes, so they are off by default locally. Choose the size, frame rate, and quality with the variables in [Settings](#settings). The video is a WebM file beside the report; keep them together.
+- **Private pages.** With `--private-evidence` or a signed-in session no video is recorded, and the report says so. With `--redact-screenshots` the video is blurred, as the screenshots are pixelated.
+- **In CI**, every audited run is recorded at medium size by default and uploaded with the reports; the merged report per reader has the videos beside it. Change it with the `A11Y_VIDEO` variables, or when you start the workflow by hand.
+
 ## Faster runs on CI
 
 - **Listening stops when speech does.** Each step waits only until the screen reader has spoken and then been quiet for `--quiet-ms` (default 1500 ms, 2000 ms for status messages), not for a fixed time. `--quiet-ms 0` waits the full time.
@@ -201,6 +223,24 @@ A person spot-checking a real site now and then is still worth it; nothing here 
 - **Trend.** `npm run suite -- --history results/history.json` keeps each run's pass rate and findings, and the report draws a small chart per journey. CI keeps the history between runs.
 - **Screen reader lists.** Discovery builds the headings, links, form fields, and landmarks lists that VoiceOver's rotor and NVDA's elements list show, puts them in the report, and flags links that cannot be told apart.
 - **Skip links, reflow, and silent messages.** Discovery checks that a skip link really moves focus, that focus order still follows the screen at 200% zoom and at 320 pixels, and that a message shown after a click, such as a toast, is in a live region.
+
+## Research checks
+
+These came from asking what a careful tester does that scripted checks usually miss. Each has a planted bug on the practice site, so CI shows it still works.
+
+- **Keyboard explorer.** `--explore 200` on `discover` or `auto` presses keys in a random order after the scan, the way a curious person would: Tab, Enter on controls it has not tried, Escape whenever something is open. After every key it checks that an opened dialog took focus, that focus came back to what opened it, that Escape closed what was open, and that focus never vanished. No AI: the same `--explore-seed` replays the same keys, and each finding lists the keys that led to it. Nothing leaves the page: form posts and links to other pages are blocked.
+- **Accessibility tree snapshots.** `--aria-baseline file.yml` on `discover` (or `--aria-baselines folder` on `auto`) saves the page's accessibility tree, the roles, names, and states a screen reader gets, and lists every line that changes on later runs. `--update-aria-baseline` accepts a change. The practice pages' trees are committed in `fixtures/practice/snapshots`.
+- **Virtual screen reader on every pull request.** `--reader virtual` runs the journeys and the ARIA-AT tests with Guidepup's virtual screen reader in a plain browser on Linux, so every pull request gets speech checks in a few minutes. Real VoiceOver and NVDA still run on macOS and Windows. `node src/compare-readers.mjs virtual.json voiceover.json` lines a virtual run up with a real one, step by step, to show where they differ, and CI does this for the virtual runs.
+- **W3C ACT rules test cases.** `node src/act-gate.mjs` runs the auditor's own rules on the official ACT test cases: failing examples must be flagged and passing ones left alone. The scores per rule must stay at or above `act-thresholds.json`, which holds the scores measured on Dec 19, 2026: every failing example caught for visible focus (oj04fd) and label in name (2ee8b8), two of three for skip links, three of five for keyboard traps, and four of six for links with the same name. The trap rule caught none of the three standard-navigation examples (a1b64e) and the shortcut rule none of two (ffbc54), so those two only guard against new false alarms for now.
+- **Changes nobody hears.** After a control is pressed, text that changed on screen (a count, a total, a status word) must be in a live region, or a screen reader user never learns of it (`sr-change-silent`).
+- **A reason on every verdict, and waivers.** Every finding says why it got its result. A finding you have decided to accept goes in `a11y-waivers.json` with a reason, an owner, and an end date; it then shows as Waived instead of failing, and comes back when the date passes. Only failures and advisories can be waived, and a waiver without an end date written as YYYY-MM-DD stops the run with an error.
+
+```json
+{ "waivers": [ { "rule": "color-contrast", "selector": "#legacy-footer", "reason": "Footer is replaced in March", "owner": "web team", "expires": "2027-03-31" } ] }
+```
+
+- **Shared parts reported once.** A finding inside the site header, footer, navigation, or a named form says so, and `auto` groups the pages that share it, so it is fixed once.
+- **High contrast mode.** Focus is checked again with Windows high contrast (forced colors) turned on. A focus style made only of a shadow or a background colour disappears there (`kb-no-indicator-forced-colors`).
 
 ## Multi-model review of pull requests
 

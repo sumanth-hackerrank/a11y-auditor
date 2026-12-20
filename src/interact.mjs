@@ -49,6 +49,7 @@ function remember() {
   window.__visibleBefore = new WeakSet([...document.querySelectorAll("body *")].filter((element) =>
     element.checkVisibility({ visibilityProperty: true, opacityProperty: true })));
   window.__speechRecorder?.start();
+  window.__speechRecorder?.reset?.();
 }
 
 // Waits for something to open and describes it. Resolves as soon as it appears.
@@ -131,6 +132,19 @@ async function readSubmission(button) {
     message, text: words.slice(0, 160), focusMoved, announced: messages.some((element) => element.closest(live) || element.querySelector(live)),
     looksLikeError: /error|invalid|required|missing|correct|please|must|cannot|can't/i.test(words), identified: named || marked,
   };
+}
+
+// Reads a short change to text that was already on screen, such as a count going from 2 to 3, that is
+// not in a live region and so is not announced.
+async function readChange(trigger) {
+  const live = "[aria-live]:not([aria-live=off]),[role=status],[role=alert],[role=log],[role=timer],[role=progressbar],[role=meter]";
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  const changed = (window.__speechRecorder?.changes() ?? []).filter((element) => element.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+    && window.__visibleBefore.has(element) && !trigger.contains(element) && !element.contains(trigger) && !element.closest(live) && !element.querySelector(live)
+    && !element.contains(document.activeElement) && !element.closest("input,textarea,select,[contenteditable],[role=textbox]")
+    && element.innerText?.trim().length >= 1 && element.innerText.trim().length <= 60);
+  const outermost = changed.filter((element) => !changed.some((other) => other !== element && other.contains(element)))[0];
+  return outermost ? { element: outermost, text: outermost.innerText.replace(/\s+/g, " ").trim() } : null;
 }
 
 // Reads a short message that a control showed, such as a toast, and whether anyone would hear it.
@@ -459,6 +473,10 @@ export async function probeInteractions(browser, { url, ready, submitForms, reco
         const note = await shown.evaluate((found) => found && { text: found.text, announced: found.announced, focusMoved: found.focusMoved });
         if (note && !note.announced && !note.focusMoved) {
           await report("sr-message-silent", (await shown.getProperty("message")).asElement(), `${names.get(index)} shows "${note.text}", but it is not in a live region, so a screen reader does not announce it.`);
+        } else if (!note) {
+          const changed = await page.evaluateHandle(readChange, trigger);
+          const facts = await changed.evaluate((found) => found && { text: found.text });
+          if (facts) await report("sr-change-silent", (await changed.getProperty("element")).asElement(), `After ${names.get(index)}, the text on screen changed to "${facts.text}", but it is not in a live region, so a screen reader does not say so.`);
         }
       }
       // A control that removes itself must hand focus on.

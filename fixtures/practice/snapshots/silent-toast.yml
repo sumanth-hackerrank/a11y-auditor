@@ -1,0 +1,4 @@
+- main:
+  - heading "Job details" [level=1]
+  - paragraph:
+    - button "Copy link to this job"

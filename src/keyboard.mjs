@@ -147,6 +147,41 @@ async function changesOnFocus(page, index) {
   return !on || !off || !on.equals(off);
 }
 
+// Forced colors replace colours, backgrounds, and shadows with the user's own, and Chromium only
+// emulates the media query, not that painting. So compare the focus styles that survive it: outlines,
+// border widths and styles, underlines, size, weight, and generated content. The page's own
+// forced-colors CSS applies, because the media query is emulated.
+async function survivesForcedColors(page, index) {
+  return page.evaluate((at) => {
+    const element = window.__keyboard.stops[at];
+    const read = () => {
+      const style = getComputedStyle(element);
+      const outline = style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0 ? `${style.outlineStyle} ${style.outlineWidth} ${style.outlineOffset}` : "none";
+      const parts = ["Top", "Right", "Bottom", "Left"].map((side) => (style[`border${side}Style`] === "none" ? "0" : `${style[`border${side}Style`]} ${style[`border${side}Width`]}`));
+      const pseudo = ["::before", "::after"].map((name) => {
+        const part = getComputedStyle(element, name);
+        return [part.content, part.outlineStyle, part.outlineWidth, part.borderTopStyle, part.borderTopWidth, part.borderBottomStyle, part.borderBottomWidth].join(" ");
+      }).join(" ");
+      const { width, height } = element.getBoundingClientRect();
+      return [outline, ...parts, style.textDecorationLine, style.fontWeight, style.transform, `${Math.round(width)}x${Math.round(height)}`, pseudo, style.visibility, style.opacity, style.display].join("|");
+    };
+    // A control shown only while its group has focus (visibility: hidden until :focus-within) refuses
+    // focus from a blurred page. Tab reached it from the stop before, so read it from there.
+    const before = window.__keyboard.stops[at - 1];
+    document.activeElement?.blur();
+    element.focus();
+    const direct = document.activeElement === element;
+    element.blur();
+    if (!direct) before?.focus();
+    const off = read();
+    element.focus();
+    if (document.activeElement !== element) return true;
+    const on = read();
+    element.blur();
+    return on !== off;
+  }, index);
+}
+
 export async function keyboardPass(page, { limit = 400 } = {}) {
   await page.evaluate(install);
   await page.evaluate(axe.source);
@@ -244,6 +279,23 @@ export async function keyboardPass(page, { limit = 400 } = {}) {
     const found = silent.filter((stop) => stop.field === field);
     if (found.length) {
       await add("kb-no-indicator", found.map(({ index }) => index), `Nothing changes on screen when ${found.slice(0, 4).map(({ text }) => `"${text || "unnamed"}"`).join(", ")} receives focus${field ? ", apart from the text cursor" : ""}.`, result ? { result } : {});
+    }
+  }
+
+  // Windows high contrast (forced colors) removes box shadows and background colors, so a focus style
+  // made only of those disappears. Look again at controls that do show focus normally.
+  // Every visible stop that shows focus counts, also one whose style changed on focus (which "plain" leaves out).
+  const shown = stops.filter((stop) => !stop.frame && !stop.hidden && !stop.offscreen && !stop.covered && !silent.includes(stop)).slice(0, 12);
+  if (shown.length) {
+    await page.emulateMedia({ forcedColors: "active" });
+    try {
+      const lost = [];
+      for (const stop of shown) if (!await survivesForcedColors(page, stop.index).catch(() => true)) lost.push(stop);
+      if (lost.length) {
+        await add("kb-no-indicator-forced-colors", lost.map(({ index }) => index), `In Windows high contrast mode, nothing changes on screen when ${lost.slice(0, 4).map(({ text }) => `"${text || "unnamed"}"`).join(", ")} receives focus.`);
+      }
+    } finally {
+      await page.emulateMedia({ forcedColors: "none" });
     }
   }
 

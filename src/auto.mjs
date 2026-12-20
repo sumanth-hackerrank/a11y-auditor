@@ -4,12 +4,20 @@ import { parseArgs } from "node:util";
 import { chromium } from "playwright";
 import { grantPermissions, mediaArguments } from "./consent.mjs";
 import { findPages } from "./crawl.mjs";
-import { requireTestSite, scanState } from "./discover.mjs";
+import { exploreOptions, requireTestSite, scanState } from "./discover.mjs";
 import { redactEvidence } from "./evidence.mjs";
 import { readJson, supportedUrl, writeJson } from "./files.mjs";
 import { readThrough } from "./reading-order.mjs";
 import { writeHtmlReport } from "./reporting.mjs";
 import { writeViolations } from "./violations.mjs";
+import { loadWaivers } from "./verdicts.mjs";
+
+// One tree baseline file per page. Pages can differ only by query string, and /a/b and /a_b read the same
+// once cleaned, so a short hash of the whole path and query keeps every name apart.
+export function baselineName(address) {
+  const readable = (address.pathname.replace(/^\/|\/$/g, "") || "home").replace(/[^\w.-]+/g, "_").slice(0, 80);
+  return `${readable}-${createHash("sha256").update(address.pathname + address.search).digest("hex").slice(0, 8)}.yml`;
+}
 
 const workers = 3;
 
@@ -85,7 +93,11 @@ async function main() {
     "look-only": { type: "boolean" }, "submit-empty-forms": { type: "boolean" }, voiceover: { type: "boolean" }, nvda: { type: "boolean" }, items: { type: "string", default: "200" },
     role: { type: "string" }, "storage-state": { type: "string" }, "landing-ready": { type: "string" }, "test-site": { type: "string" },
     "private-evidence": { type: "boolean" }, "masked-evidence": { type: "boolean" }, "keep-cookies": { type: "boolean" }, "deny-permissions": { type: "boolean" },
+    waivers: { type: "string" },
+    explore: { type: "string" }, "explore-seed": { type: "string" }, "aria-baselines": { type: "string" }, "update-aria-baselines": { type: "boolean" },
   } });
+  const waivers = await loadWaivers(values.waivers ?? "a11y-waivers.json");
+  const explore = exploreOptions(values);
   const folder = resolve(values.output);
   const [observedFile, approvedFile] = [join(folder, "observed.json"), join(folder, "approved.json")];
   if (values.approve) {
@@ -130,7 +142,10 @@ async function main() {
         const name = restricted ? `Page ${index + 1}` : address.pathname + address.search;
         runs[index] = await scanState(browser, { name, actions: [] }, {
           ...common, url: address, target: address.origin + address.pathname, source: join(folder, `page-${index + 1}.json`),
-          browserName: "chromium", interact, submitForms: values["submit-empty-forms"], openStates: true,
+          browserName: "chromium", interact, submitForms: values["submit-empty-forms"], openStates: true, waivers,
+          explore: explore.presses, exploreSeed: explore.seed,
+          ariaBaseline: values["aria-baselines"] && join(values["aria-baselines"], baselineName(address)),
+          updateAria: values["update-aria-baselines"],
         });
         console.log(`${name}: ${runs[index].result}`);
       }

@@ -28,7 +28,7 @@ try {
   const found = (run) => [...new Set(keyboard(run).map(({ id }) => id))].sort();
   const passive = ["kb-disabled-stop", "kb-focus-hidden", "kb-focus-order", "kb-no-indicator", "kb-no-key-handler", "kb-not-reachable", "kb-shortcut", "kb-static-stop"];
   // Seeded on the practice site, which npm run selftest checks.
-  const practiceSite = ["kb-reflow-order", "kb-skip-link"];
+  const practiceSite = ["kb-reflow-order", "kb-skip-link", "kb-no-indicator-forced-colors"];
   const active = ["kb-character-shortcut", "kb-escape", "kb-first-focus", "kb-focus-escapes", "kb-focus-lost", "kb-focus-return", "kb-hover-only"];
   assert.deepEqual(found(still), passive);
   assert.deepEqual(found(bad), [...passive, ...active].sort());

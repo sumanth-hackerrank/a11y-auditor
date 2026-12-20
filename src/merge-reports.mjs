@@ -1,6 +1,7 @@
 // Joins the suite reports from several CI shards into one HTML report, Excel workbook, and suite.json.
 //   node src/merge-reports.mjs --output results/merged shard-a/suite.json shard-b/suite.json
-import { readFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile } from "node:fs/promises";
+import { basename } from "node:path";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { writeJson } from "./files.mjs";
@@ -27,7 +28,25 @@ if (import.meta.main) {
       for (const run of summary.runs) {
         // Reports written on Windows use backslashes.
         const source = resolve(dirname(file), run.evidence.replaceAll("\\", "/"));
-        entries.push({ source, run: JSON.parse(await readFile(source, "utf8")) });
+        const report = JSON.parse(await readFile(source, "utf8"));
+        // Videos are copied in beside the merged report, so the uploaded folder plays them.
+        if (report.video?.file) {
+          try {
+            const folder = resolve(values.output, "videos");
+            await mkdir(folder, { recursive: true });
+            for (const key of ["file", "captionsFile", "chaptersFile"]) {
+              if (!report.video[key]) continue;
+              const from = resolve(dirname(source), report.video[key].replaceAll("\\", "/"));
+              const to = join(folder, `${entries.length + 1}-${basename(from)}`);
+              await copyFile(from, to);
+              report.video[key] = relative(dirname(source), to).split(sep).join("/");
+            }
+          } catch (error) {
+            console.error(`Video for ${report.case} not copied: ${error.message}`);
+            delete report.video;
+          }
+        }
+        entries.push({ source, run: report });
         runs.push({ ...run, evidence: relative(resolve(values.output), source).split(sep).join("/") });
       }
     }

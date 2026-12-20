@@ -209,7 +209,7 @@ async function readPageByText(page, reader, { limit }) {
   let quiet = 0;
   while (items.length < limit) {
     await reader.clearSpokenPhraseLog();
-    await reader.cursorNext();
+    await reader.cursorNext(page);
     let said = [];
     const wait = Date.now() + 2000;
     while (!said.length && Date.now() < wait) {

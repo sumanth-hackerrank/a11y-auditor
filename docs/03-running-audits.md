@@ -49,6 +49,8 @@ Every audit takes a full-page screenshot at the start and draws the focus order 
 | `--vision` | off | Screenshots every step and asks an AI vision model about each one. See the README for providers. |
 | `--vision-batch` | 4 | Steps per AI call. |
 | `--no-focus-map` | off | Skips the full-page screenshot and the map. |
+| `--video` | `A11Y_VIDEO`, else `off` | Records a video of the run: `off`, `failures`, or `all`. See the README section on video. |
+| `--video-size` | `A11Y_VIDEO_SIZE`, else `medium` | `small`, `medium`, `large`, or `WIDTHxHEIGHT`. |
 
 `npm run vision -- results/voiceover.json` runs the vision check on a report you already have and rewrites its HTML and Excel files. With `--private-evidence` or a stored sign-in, no screenshots are kept, so there is no map and no vision check.
 

@@ -1,0 +1,11 @@
+- main:
+  - heading "Plans" [level=1]
+  - link "Basic plan":
+    - /url: /basic
+  - link "Plus plan":
+    - /url: /plus
+  - link "Pro plan":
+    - /url: /pro
+  - paragraph:
+    - link "Compare plans":
+      - /url: /compare

@@ -538,7 +538,7 @@ async function main() {
   const { values } = parseArgs({ options: {
     "aria-at": { type: "string" }, at: { type: "string" }, output: { type: "string", default: "results/aria-at" },
     plans: { type: "string" }, limit: { type: "string" }, reports: { type: "string" }, "save-reports": { type: "string" },
-    rejudge: { type: "string" }, "ai-provider": { type: "string" }, "ai-model": { type: "string" }, "ai-batch": { type: "string", default: "6" }, browser: { type: "string", default: "chromium" }, "quiet-ms": { type: "string", default: "1000" }, "max-ms": { type: "string", default: "6000" }, thresholds: { type: "string" },
+    rejudge: { type: "string" }, "ai-provider": { type: "string" }, "ai-model": { type: "string" }, "ai-batch": { type: "string", default: "6" }, browser: { type: "string", default: "chromium" }, "quiet-ms": { type: "string", default: "1000" }, "max-ms": { type: "string", default: "6000" }, thresholds: { type: "string" }, reader: { type: "string" },
   } });
   if (values.rejudge) return rejudge(values.rejudge, values);
   if (!values["aria-at"]) throw new Error("Pass --aria-at with the path of a w3c/aria-at checkout.");
@@ -612,7 +612,7 @@ async function main() {
       }
     } else {
       const { createAuditSession, verifyCapture } = await import("./audit.mjs");
-      const session = createAuditSession({ browserOnly: false });
+      const session = createAuditSession({ browserOnly: false, readerKind: values.reader ?? "native" });
       try {
         const { browser, reader } = await session.open();
         browserName = `Chromium ${browser.version()}`;
@@ -631,7 +631,7 @@ async function main() {
 
   if (ai.model) await judgeWithAi(rows, ai, at, Number(values["ai-batch"]));
   const meta = { reports: new Set(queue.map(({ human: item }) => item.reportId)).size, source: ariaAtEndpoint, browser: `Run with ${browserName}; ARIA-AT ${at === "nvda" ? "NVDA results use Chrome" : "VoiceOver results mostly use Safari"}` };
-  const label = values.browser === "safari" ? `${at}-safari` : at;
+  const label = values.reader === "virtual" ? `${at}-virtual` : values.browser === "safari" ? `${at}-safari` : at;
   const summary = await finish({ at, label, rows, meta, browserName, output: values.output });
   process.exitCode = summary.captured === 0 ? 2 : 0;
   // A full run must not score below the agreed thresholds; a run limited to some plans is not compared.

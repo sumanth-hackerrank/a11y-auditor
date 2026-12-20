@@ -16,9 +16,25 @@ on:
       silent_shards:
         description: Machines for browser-only audits, or auto
         required: false
+      video:
+        description: Video of each run (off, failures, or all)
+        required: false
+      video_size:
+        description: Video size (small, medium, large, or WIDTHxHEIGHT)
+        required: false
+
 
 permissions:
   contents: read
+
+# Video of each audited run, set here, by repository variables, or when starting the workflow by hand.
+# Only the suite steps use these: the verification steps set their own.
+env:
+  VIDEO_SETTINGS_MODE: ${{ inputs.video || vars.A11Y_VIDEO || 'all' }}
+  VIDEO_SETTINGS_SIZE: ${{ inputs.video_size || vars.A11Y_VIDEO_SIZE || 'medium' }}
+  VIDEO_SETTINGS_FPS: ${{ vars.A11Y_VIDEO_FPS || '10' }}
+  VIDEO_SETTINGS_QUALITY: ${{ vars.A11Y_VIDEO_QUALITY || '70' }}
+  VIDEO_SETTINGS_OVERLAYS: ${{ vars.A11Y_VIDEO_OVERLAYS || 'auto' }}
 
 jobs:
   browser:
@@ -118,7 +134,10 @@ jobs:
           cache-dependency-path: package-lock.json
       - run: npm ci
       - run: npx playwright install chromium
-      - run: npx guidepup setup --ci
+      - name: Set up the screen reader
+        # The macOS runner sometimes refuses the first try at its system settings, so try three times.
+        shell: bash
+        run: for try in 1 2 3; do npx guidepup setup --ci && exit 0; echo "guidepup setup failed (try $try), retrying"; sleep 20; done; exit 1
       - if: runner.os == 'Windows'
         run: npx guidepup install nvda
       # The fixture checks run once per reader, on the first machine.
@@ -136,6 +155,12 @@ jobs:
       # This machine's share of the suite, with real speech. One screen reader per machine.
       - if: needs.plan.outputs.cases != 'none'
         run: npm run suite -- --output results/native-suite --shard ${{ matrix.shard }} --cases ${{ needs.plan.outputs.cases }} --baselines baselines/${{ matrix.reader }}
+        env:
+          A11Y_VIDEO: ${{ env.VIDEO_SETTINGS_MODE }}
+          A11Y_VIDEO_SIZE: ${{ env.VIDEO_SETTINGS_SIZE }}
+          A11Y_VIDEO_FPS: ${{ env.VIDEO_SETTINGS_FPS }}
+          A11Y_VIDEO_QUALITY: ${{ env.VIDEO_SETTINGS_QUALITY }}
+          A11Y_VIDEO_OVERLAYS: ${{ env.VIDEO_SETTINGS_OVERLAYS }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -146,6 +171,36 @@ jobs:
         if: always()
         with:
           name: deque-${{ matrix.reader }}-reports-${{ strategy.job-index }}
+          path: results/
+          if-no-files-found: ignore
+
+  # Guidepup's virtual screen reader on Linux: speech checks on every push in a few minutes. Real readers
+  # run in the native job; the merge job shows where the virtual one differs from them.
+  virtual:
+    needs: plan
+    if: needs.plan.outputs.cases != 'none'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run suite -- --reader virtual --output results/native-suite --cases ${{ needs.plan.outputs.cases }}
+        env:
+          A11Y_VIDEO: ${{ env.VIDEO_SETTINGS_MODE }}
+          A11Y_VIDEO_SIZE: ${{ env.VIDEO_SETTINGS_SIZE }}
+          A11Y_VIDEO_FPS: ${{ env.VIDEO_SETTINGS_FPS }}
+          A11Y_VIDEO_QUALITY: ${{ env.VIDEO_SETTINGS_QUALITY }}
+          A11Y_VIDEO_OVERLAYS: ${{ env.VIDEO_SETTINGS_OVERLAYS }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: deque-virtual-reports-0
           path: results/
           if-no-files-found: ignore
 
@@ -168,6 +223,12 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run suite -- --browser-only --output results/native-suite --shard ${{ matrix.shard }} --cases ${{ needs.plan.outputs.cases }}
+        env:
+          A11Y_VIDEO: ${{ env.VIDEO_SETTINGS_MODE }}
+          A11Y_VIDEO_SIZE: ${{ env.VIDEO_SETTINGS_SIZE }}
+          A11Y_VIDEO_FPS: ${{ env.VIDEO_SETTINGS_FPS }}
+          A11Y_VIDEO_QUALITY: ${{ env.VIDEO_SETTINGS_QUALITY }}
+          A11Y_VIDEO_OVERLAYS: ${{ env.VIDEO_SETTINGS_OVERLAYS }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -177,7 +238,7 @@ jobs:
 
   # One report per reader from all of its machines.
   merge:
-    needs: [plan, native, silent]
+    needs: [plan, native, virtual, silent]
     if: always() && needs.plan.outputs.cases != 'none'
     runs-on: ubuntu-latest
     steps:
@@ -202,7 +263,7 @@ jobs:
             history-main-
       - name: Merge each reader's shards
         run: |
-          for reader in voiceover nvda browseronly; do
+          for reader in voiceover nvda virtual browseronly; do
             files=$(ls shards/deque-$reader-reports-*/native-suite/suite.json 2>/dev/null || true)
             if [ -n "$files" ]; then node src/merge-reports.mjs --name "Audit with $reader" --output "results/merged-$reader" --history "history/$reader.json" $files; fi
           done
@@ -211,6 +272,13 @@ jobs:
           if [ -f results/merged-voiceover/suite.json ] && [ -f results/merged-nvda/suite.json ]; then
             node src/compare-readers.mjs results/merged-voiceover/suite.json results/merged-nvda/suite.json --output results/compare
           fi
+      - name: Compare the virtual reader with the real ones
+        run: |
+          for reader in voiceover nvda; do
+            if [ -f results/merged-virtual/suite.json ] && [ -f "results/merged-$reader/suite.json" ]; then
+              node src/compare-readers.mjs results/merged-virtual/suite.json "results/merged-$reader/suite.json" --output "results/compare-virtual-$reader"
+            fi
+          done
       # The focus order baselines: last saved set, with this run's files on top, saved once for every machine.
       - uses: actions/cache/restore@v4
         with:

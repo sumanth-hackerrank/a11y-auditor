@@ -1,0 +1,8 @@
+- main:
+  - heading "Notes" [level=1]
+  - text: Note
+  - textbox "Note"
+  - button "Save note"
+  - paragraph:
+    - link "After the trap":
+      - /url: /after

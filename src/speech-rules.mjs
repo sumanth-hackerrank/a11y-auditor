@@ -140,6 +140,11 @@ export const speechRules = {
     fix: ["Keep an empty role=\"alert\" container in the page and write the message into it.", "Or move focus to the first invalid field, or to an error summary."],
     verify: ["Submit the empty form. The message is announced without searching for it."],
   },
+  "sr-change-silent": {
+    checkpoint: "4.1.3.a", result: "needs-review", severity: "Moderate", help: "Text on screen changes after an action, but the change is not announced.",
+    fix: ["If the change matters, such as a count or a total, put that text in an element with role=\"status\" from the start.", "If it does not matter to the task, no change is needed."],
+    verify: ["Do the action with a screen reader on. The new count or total is announced."],
+  },
   "sr-message-silent": {
     checkpoint: "4.1.3.a", result: "needs-review", severity: "Serious", help: "A message appears on screen but is not announced.",
     fix: ["Put the message in a container with role=\"status\" (or role=\"alert\" for errors) that is in the page before the message is written.", "Or move focus to the message if the person must act on it."],
@@ -229,6 +234,11 @@ export const speechRules = {
     checkpoint: "2.4.4.a", result: "needs-review", severity: "Serious", help: "Links cannot be told apart in the screen reader's links list.",
     fix: ["Write link text that names the destination, such as \"Read more about the office opening\".", "Or add the context with aria-label or aria-describedby that includes the visible text."],
     verify: ["Open VoiceOver's rotor (Control+Option+U) or NVDA's elements list (Insert+F7) on links. Each link says where it goes."],
+  },
+  "kb-no-indicator-forced-colors": {
+    checkpoint: "2.4.7.a", result: "needs-review", severity: "Serious", help: "The focus indicator disappears in Windows high contrast mode.",
+    fix: ["Draw focus with an outline, such as outline: 3px solid; a transparent outline (outline: 3px solid transparent) still shows in high contrast mode.", "Do not rely on box-shadow or background color alone for focus."],
+    verify: ["Turn on a Windows contrast theme, or emulate forced colors in the browser's developer tools, and press Tab. Focus is visible."],
   },
   "kb-skip-link": {
     checkpoint: "2.4.1.a", result: "fail", severity: "Moderate", help: "The skip link does not move focus to the main content.",

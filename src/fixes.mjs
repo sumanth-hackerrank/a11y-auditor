@@ -69,7 +69,7 @@ export function suggestFix(check) {
   if (["tabindex", "kb-focus-order"].includes(id) && Number(attributes.tabindex) > 0) {
     return { explanation: "Remove the positive tabindex and put the element where it belongs in the page's code order.", before, after: withAttributes({ tabindex: undefined }), language: "html", template: "tabindex" };
   }
-  if (["sr-message-silent", "sr-form-message-silent", "4.1.3.a"].includes(id)) {
+  if (["sr-message-silent", "sr-form-message-silent", "sr-change-silent", "4.1.3.a"].includes(id)) {
     return {
       explanation: "Put a status container in the page when it loads, and write the message into it. Screen readers announce changes inside it without moving focus.",
       before, after: `<div role="status" aria-live="polite" aria-atomic="true" id="status"></div>\n<script>\n  // When the action finishes:\n  document.getElementById("status").textContent = "Search saved";\n</script>`, language: "html", template: "live-region",

@@ -25,6 +25,8 @@ permissions:
 env:
   # The ARIA-AT tests that were current when this workflow was written. Update to measure newer tests.
   ARIA_AT_REF: 7e13515e788f9873fef983185e51d3f7aeca7edd
+  # The W3C ACT rules test cases used by the act job.
+  ACT_RULES_REF: 2e1545d70aa5b191a5dc13deb78a1ca153822350
 
 jobs:
   accuracy:
@@ -42,6 +44,15 @@ jobs:
           - os: windows-2025
             reader: nvda
             browser: chromium
+          # Guidepup's Virtual Screen Reader on Linux, scored against what people heard with each reader.
+          - os: ubuntu-latest
+            reader: nvda
+            browser: chromium
+            virtual: true
+          - os: ubuntu-latest
+            reader: voiceover
+            browser: chromium
+            virtual: true
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     steps:
@@ -59,8 +70,11 @@ jobs:
           cache-dependency-path: package-lock.json
       - run: npm ci
       - if: matrix.browser == 'chromium'
-        run: npx playwright install chromium
-      - run: npx guidepup setup --ci
+        run: npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
+      - if: runner.os != 'Linux'
+        # The macOS runner sometimes refuses the first try at its system settings, so try three times.
+        shell: bash
+        run: for try in 1 2 3; do npx guidepup setup --ci && exit 0; echo "guidepup setup failed (try $try), retrying"; sleep 20; done; exit 1
       - if: runner.os == 'Windows'
         run: npx guidepup install nvda
       - name: Measure agreement with ARIA-AT human results
@@ -70,6 +84,7 @@ jobs:
           LIMIT: ${{ inputs.limit }}
         run: |
           args=(--aria-at aria-at-tests --at "${{ matrix.reader }}" --browser "${{ matrix.browser }}" --output results/aria-at --save-reports results/aria-at/reports-${{ matrix.reader }}.json --thresholds accuracy-thresholds.json)
+          [ "${{ matrix.virtual }}" = "true" ] && args+=(--reader virtual)
           [ -n "$PLANS" ] && args+=(--plans "$PLANS")
           [ -n "$LIMIT" ] && args+=(--limit "$LIMIT")
           mkdir -p results/aria-at
@@ -77,8 +92,36 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: aria-at-accuracy-${{ matrix.reader }}-${{ matrix.browser }}
+          name: aria-at-accuracy-${{ matrix.reader }}-${{ matrix.browser }}${{ matrix.virtual && '-virtual' || '' }}
           path: results/
+          if-no-files-found: ignore
+
+  # The auditor's own rules on W3C's ACT rules test cases: failing examples must be caught, passing ones left alone.
+  act:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: w3c/wcag-act-rules
+          ref: ${{ env.ACT_RULES_REF }}
+          path: act-rules
+          sparse-checkout: content-assets/wcag-act-rules
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: node src/act-gate.mjs --act act-rules/content-assets/wcag-act-rules --thresholds act-thresholds.json --output results/act
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: act-rules
+          path: results/act
           if-no-files-found: ignore
 
   # The AI checks run afterwards on Linux, on the speech each reader captured. By default they use a

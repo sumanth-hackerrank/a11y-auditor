@@ -1,0 +1,12 @@
+{
+  "about": "CI fails when the auditor's rules do worse on W3C's ACT rules test cases than this. The numbers are the scores measured on Dec 19, 2026 (ACT rules at 2e1545d). Raise them as the rules improve; never lower them to make a run pass.",
+  "rules": {
+    "oj04fd": { "minRecall": 1, "maxFalseAlarms": 0 },
+    "ye5d6e": { "minRecall": 0.66, "maxFalseAlarms": 1 },
+    "80af7b": { "minRecall": 0.6, "maxFalseAlarms": 2 },
+    "a1b64e": { "maxFalseAlarms": 0 },
+    "b20e66": { "minRecall": 0.66, "maxFalseAlarms": 7 },
+    "ffbc54": { "maxFalseAlarms": 0 },
+    "2ee8b8": { "minRecall": 1, "maxFalseAlarms": 0 }
+  }
+}

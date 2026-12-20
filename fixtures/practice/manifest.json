@@ -1,13 +1,15 @@
 {
-  "about": "Planted accessibility bugs. Each page must raise at least one rule from each group in expect. Clean pages must raise no fail or needs-review finding. fix names the suggested fix template one of the findings must carry; fixVerified means discovery must also have checked that fix on the page.",
+  "about": "Planted accessibility bugs. Each page must raise at least one rule from each group in expect. Clean pages must raise no fail or needs-review finding. fix names the suggested fix template one of the findings must carry; fixVerified means discovery must also have checked that fix on the page. by names the tool that must make the catch. explore runs the keyboard explorer on the page.",
   "pages": [
     {
       "page": "clean-form.html",
-      "clean": true
+      "clean": true,
+      "explore": true
     },
     {
       "page": "clean-dialog.html",
-      "clean": true
+      "clean": true,
+      "explore": true
     },
     {
       "page": "missing-label.html",
@@ -65,7 +67,8 @@
           "sr-dialog-role"
         ]
       ],
-      "fix": "return-focus"
+      "fix": "return-focus",
+      "explore": true
     },
     {
       "page": "silent-toast.html",
@@ -137,6 +140,38 @@
         ]
       ],
       "fix": "reflow"
+    },
+    {
+      "page": "nested-dialog.html",
+      "bug": "A dialog opened from inside the filter panel drops focus when it closes",
+      "expect": [
+        [
+          "kb-focus-return"
+        ]
+      ],
+      "by": "Keyboard explorer",
+      "explore": true,
+      "fix": "return-focus"
+    },
+    {
+      "page": "quantity-silent.html",
+      "bug": "The quantity changes on screen, but no screen reader hears it",
+      "expect": [
+        [
+          "sr-change-silent",
+          "sr-message-silent"
+        ]
+      ],
+      "fix": "live-region"
+    },
+    {
+      "page": "focus-shadow-only.html",
+      "bug": "Focus is shown only by a shadow, which high contrast mode removes",
+      "expect": [
+        [
+          "kb-no-indicator-forced-colors"
+        ]
+      ]
     }
   ]
 }
