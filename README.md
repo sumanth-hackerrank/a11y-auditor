@@ -317,6 +317,8 @@ Open either file in a browser and move with the arrow keys or the Previous and N
 
 To test a whole site without writing test files, use the [automatic mode](docs/10-automatic-mode.md).
 
+[How each feature is implemented](docs/features/README.md) has one file per area (screen reader runs, focus and order, page checks, AI, reports, CI and ways to run it), with how each feature works, what it uses, its limits, and possible improvements.
+
 The [testing guides](docs/guides/README.md) explain what to test, how to test it, and how to fix it. They include the [architecture](docs/guides/architecture.md).
 
 The project tests explicit expectations for the three checkpoints and the states the plan reaches. A full accessibility audit also requires coverage of other states and checkpoints and human judgment where applicable.
