@@ -105,7 +105,7 @@ The AI settings in the [accuracy and AI guide](11-accuracy-and-ai.md) apply too.
 - Only `http` and `https` pages are audited. Local and private addresses, including their disguised forms such as `[::ffff:127.0.0.1]` and cloud metadata names ending in `.internal`, are refused unless `A11Y_MCP_ALLOW_LOCAL=1`, because an assistant can be steered by what it reads on a page. A public name that points to a private address is not caught, so keep the server off machines that can reach sensitive internal sites, or leave `A11Y_MCP_ALLOW_LOCAL` off and audit only public pages.
 - `list_findings` and `run_test_case` only read files inside the results folder or the project folder, after following links.
 - A run that goes past `A11Y_MCP_TIMEOUT_MS`, or that the assistant cancels, is stopped with everything it started; on Windows that uses `taskkill`. Assistants that ask for progress get an update every 20 seconds.
-- A VoiceOver or NVDA run takes over the computer's speech and keyboard while it runs. On Windows, install NVDA once with `npx guidepup install nvda`; on macOS, run `npx @guidepup/setup` once. The Action does both for you.
+- A VoiceOver or NVDA run takes over the computer's speech and keyboard while it runs. Set the reader up once first: on Windows, `npx guidepup setup` and `npx guidepup install nvda`; on macOS, the VoiceOver Utility setting and the permission prompt in [step 1](01-setup.md#macos-voiceover). The Action does this for you on GitHub's runners.
 
 ## GitHub Action
 

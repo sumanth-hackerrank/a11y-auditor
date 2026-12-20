@@ -30,7 +30,7 @@ Back to the [feature index](README.md).
 - **One reader per machine.** Two readers on one desktop would mix their speech, so speech runs cannot be parallelised on one runner.
 - **Chromium, not Safari.** Most VoiceOver users browse with Safari. The suite uses Chromium; only the accuracy run drives Safari (section 3).
 - **No JAWS**, by choice for now. Main frame focus only; focus inside iframes is not followed by the journey checks.
-- The runner needs a live, unlocked desktop session, and macOS needs VoiceOver AppleScript control and Accessibility permission for the launcher. Hosted runners can be flaky at setup, hence the retries.
+- The runner needs a live, unlocked desktop session. On macOS the default driver needs VoiceOver's AppleScript setting and Automation permission for the launcher to control VoiceOver; Accessibility permission is needed only for Safari runs and the Guidepup driver. Hosted runners can be flaky at setup, hence the retries.
 
 **Possible improvements**
 
