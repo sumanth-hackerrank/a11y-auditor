@@ -86,13 +86,14 @@ command = "npx"
 args = ["--yes", "github:sumanthtps/deque-a11y-auditor", "mcp"]
 ```
 
-Installing from GitHub on every start is slow. With a clone, point the assistant at `node` and the full path of `src/cli.mjs` with the argument `mcp` instead.
+Installing from GitHub on every start is slow. With a clone, point the assistant at `node` and the full path of `src/cli.mjs` with the argument `mcp` instead. Desktop apps often start servers from the root folder, so add `"env": { "A11Y_MCP_WORKSPACE": "/path/to/your/project" }` to the entry when you want `run_test_case` to read your case files.
 
 ### Settings
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `A11Y_MCP_RESULTS` | `results/mcp` | Where each run's reports are saved, one folder per run |
+| `A11Y_MCP_WORKSPACE` | the folder the server starts in | The project folder that case files are read from. A server started from the root or home folder, as some desktop apps do, gets none unless you set this, and then reads no case files |
+| `A11Y_MCP_RESULTS` | `results/mcp` in the project folder, or the system temp folder when there is none | Where each run's reports are saved, one folder per run |
 | `A11Y_MCP_TIMEOUT_MS` | `900000` (15 minutes) | Longest a single run may take |
 | `A11Y_MCP_ALLOW_LOCAL` | off | Set to `1` to audit localhost and private network addresses |
 
@@ -101,8 +102,9 @@ The AI settings in the [accuracy and AI guide](11-accuracy-and-ai.md) apply too.
 ### Safety
 
 - Runs happen one at a time, so two screen readers never talk over each other.
-- Only `http` and `https` pages are audited. Local and private addresses are refused unless `A11Y_MCP_ALLOW_LOCAL=1`, because an assistant can be steered by what it reads on a page.
-- `list_findings` and `run_test_case` only read files inside the results folder or the folder the server started in.
+- Only `http` and `https` pages are audited. Local and private addresses, including their disguised forms such as `[::ffff:127.0.0.1]` and cloud metadata names ending in `.internal`, are refused unless `A11Y_MCP_ALLOW_LOCAL=1`, because an assistant can be steered by what it reads on a page. A public name that points to a private address is not caught, so keep the server off machines that can reach sensitive internal sites, or leave `A11Y_MCP_ALLOW_LOCAL` off and audit only public pages.
+- `list_findings` and `run_test_case` only read files inside the results folder or the project folder, after following links.
+- A run that goes past `A11Y_MCP_TIMEOUT_MS`, or that the assistant cancels, is stopped with everything it started; on Windows that uses `taskkill`. Assistants that ask for progress get an update every 20 seconds.
 - A VoiceOver or NVDA run takes over the computer's speech and keyboard while it runs.
 
 ## GitHub Action

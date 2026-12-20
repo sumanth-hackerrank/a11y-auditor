@@ -52,9 +52,11 @@ export function usage() {
 export async function doctor({ platform = process.platform, node = process.versions.node, env = process.env } = {}) {
   const lines = [];
   let ok = true;
-  const major = Number(node.split(".")[0]);
-  lines.push(`${major >= 24 ? "ok" : "missing"}: Node ${node}${major >= 24 ? "" : " (needs 24 or later)"}`);
-  if (major < 24) ok = false;
+  // import.meta.main, which every script uses to start, arrived in Node 24.2.
+  const [major, minor] = node.split(".").map(Number);
+  const recent = major > 24 || (major === 24 && minor >= 2);
+  lines.push(`${recent ? "ok" : "missing"}: Node ${node}${recent ? "" : " (needs 24.2 or later)"}`);
+  if (!recent) ok = false;
   try {
     const { chromium } = await import("playwright");
     const path = chromium.executablePath();

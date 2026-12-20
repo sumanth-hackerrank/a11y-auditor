@@ -2,14 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { commands, doctor, run, usage, version } from "../src/cli.mjs";
-import { checkUrl, createServer, exclusive, explain, findingsOf, insideFolder, runFolder, settings, summaryOf } from "../src/mcp-server.mjs";
+import { checkUrl, createServer, exclusive, explain, findingsOf, insideFolder, privateHost, runFolder, runScript, settings, summaryOf } from "../src/mcp-server.mjs";
 
 const src = (file) => fileURLToPath(new URL(`../src/${file}`, import.meta.url));
 
@@ -26,12 +26,14 @@ test("usage lists every command and the version", () => {
 test("doctor flags an old Node and reports the platform's reader", async () => {
   const old = await doctor({ node: "20.1.0", platform: "linux", env: {} });
   assert.equal(old.ok, false);
-  assert.match(old.lines[0], /^missing: Node 20\.1\.0 \(needs 24 or later\)/);
+  assert.match(old.lines[0], /^missing: Node 20\.1\.0 \(needs 24\.2 or later\)/);
   assert.ok(old.lines.some((line) => /no screen reader on this system/.test(line)));
   assert.ok(old.lines.some((line) => /AI checks off/.test(line)));
-  const mac = await doctor({ node: "24.0.0", platform: "darwin", env: {} });
+  assert.equal((await doctor({ node: "24.1.0", platform: "linux", env: {} })).ok, false);
+  assert.match((await doctor({ node: "24.2.0", platform: "linux", env: {} })).lines[0], /^ok: Node 24\.2\.0$/);
+  const mac = await doctor({ node: "24.2.0", platform: "darwin", env: {} });
   assert.ok(mac.lines.some((line) => /VoiceOver audits run/.test(line)));
-  const windows = await doctor({ node: "24.0.0", platform: "win32", env: {} });
+  const windows = await doctor({ node: "24.2.0", platform: "win32", env: {} });
   assert.ok(windows.lines.some((line) => /NVDA audits run/.test(line)));
 });
 
@@ -64,11 +66,24 @@ test("run reports a killed child as a run that could not finish", async () => {
 });
 
 test("settings read the environment and refuse a silly timeout", () => {
-  const values = settings({ A11Y_MCP_RESULTS: "out", A11Y_MCP_TIMEOUT_MS: "60000", A11Y_MCP_ALLOW_LOCAL: "1" }, "/work");
-  assert.deepEqual(values, { root: resolve("/work", "out"), timeoutMs: 60000, allowLocal: true });
-  assert.equal(settings({}, "/work").allowLocal, false);
-  assert.throws(() => settings({ A11Y_MCP_TIMEOUT_MS: "5" }), /A11Y_MCP_TIMEOUT_MS/);
-  assert.throws(() => settings({ A11Y_MCP_TIMEOUT_MS: "abc" }), /A11Y_MCP_TIMEOUT_MS/);
+  const where = { home: resolve("/home/me"), temp: resolve("/tmp") };
+  const values = settings({ A11Y_MCP_RESULTS: "out", A11Y_MCP_TIMEOUT_MS: "60000", A11Y_MCP_ALLOW_LOCAL: "1" }, resolve("/work"), where);
+  assert.deepEqual(values, { root: resolve("/work/out"), workspace: resolve("/work"), timeoutMs: 60000, allowLocal: true });
+  assert.equal(settings({}, resolve("/work"), where).root, join(resolve("/work"), "results", "mcp"));
+  assert.equal(settings({}, resolve("/work"), where).allowLocal, false);
+  assert.throws(() => settings({ A11Y_MCP_TIMEOUT_MS: "5" }, resolve("/work"), where), /A11Y_MCP_TIMEOUT_MS/);
+  assert.throws(() => settings({ A11Y_MCP_TIMEOUT_MS: "abc" }, resolve("/work"), where), /A11Y_MCP_TIMEOUT_MS/);
+});
+
+test("a server started from the root or home folder gets no working folder", () => {
+  const where = { home: resolve("/home/me"), temp: resolve("/tmp") };
+  for (const start of [resolve("/"), resolve("/home/me")]) {
+    const values = settings({}, start, where);
+    assert.equal(values.workspace, null);
+    assert.equal(values.root, join(resolve("/tmp"), "deque-a11y-auditor-mcp"));
+  }
+  assert.equal(settings({ A11Y_MCP_WORKSPACE: resolve("/code/site") }, resolve("/"), where).workspace, resolve("/code/site"));
+  assert.throws(() => settings({ A11Y_MCP_WORKSPACE: resolve("/home/me") }, resolve("/"), where), /project folder/);
 });
 
 test("checkUrl keeps local and private addresses out unless allowed", () => {
@@ -82,13 +97,38 @@ test("checkUrl keeps local and private addresses out unless allowed", () => {
   assert.throws(() => checkUrl("https://user:pw@example.com"), /credentials/);
 });
 
-test("insideFolder refuses paths that leave the allowed folders", () => {
-  const root = resolve("/work/results");
-  assert.equal(insideFolder("/work/results/a/b.json", [root]), resolve("/work/results/a/b.json"));
-  assert.throws(() => insideFolder("/work/results/../secret.json", [root]), /outside/);
-  assert.throws(() => insideFolder("/etc/passwd", [root]), /outside/);
-  assert.throws(() => insideFolder("/work/results", [root]), /outside/);
-  assert.throws(() => insideFolder("/work/results-other/x.json", [root]), /outside/);
+test("insideFolder refuses paths that leave the allowed folders, links included", async () => {
+  const top = await mkdtemp(join(tmpdir(), "a11y-inside-"));
+  try {
+    const root = join(top, "results");
+    await mkdir(join(root, "a"), { recursive: true });
+    await writeFile(join(root, "a", "b.json"), "{}");
+    await writeFile(join(top, "secret.json"), "{}");
+    await mkdir(join(top, "results-other"));
+    await writeFile(join(top, "results-other", "x.json"), "{}");
+    assert.match(insideFolder(join(root, "a", "b.json"), [root]), /b\.json$/);
+    assert.match(insideFolder("a/b.json", [root], root), /b\.json$/);
+    assert.throws(() => insideFolder(join(root, "..", "secret.json"), [root]), /outside/);
+    assert.throws(() => insideFolder(join(top, "results-other", "x.json"), [root]), /outside/);
+    assert.throws(() => insideFolder(root, [root]), /outside/);
+    assert.throws(() => insideFolder(join(root, "missing.json"), [root]), /not found/);
+    let linked = true;
+    try { await symlink(join(top, "secret.json"), join(root, "link.json")); } catch { linked = false; }
+    if (linked) assert.throws(() => insideFolder(join(root, "link.json"), [root]), /outside/);
+  } finally {
+    await rm(top, { recursive: true, force: true });
+  }
+});
+
+test("privateHost knows the disguised forms of local addresses", () => {
+  const host = (address) => new URL(address).hostname;
+  for (const address of ["http://[::ffff:127.0.0.1]/", "http://[::ffff:169.254.169.254]/", "http://[::7f00:1]/", "http://[::]/", "http://0.0.0.1/", "http://localhost./",
+    "http://foo.localhost./", "http://[fe90::1]/", "http://[febf::1]/", "http://100.64.0.1/", "http://metadata.google.internal/", "http://0x7f.1/", "http://2130706433/", "http://[ff02::1]/", "http://224.0.0.1/"]) {
+    assert.equal(privateHost(host(address)), true, address);
+  }
+  for (const address of ["http://example.com/", "http://8.8.8.8/", "http://[2001:4860::8888]/", "http://172.15.0.1/", "http://100.128.0.1/", "http://[fec0::1]/"]) {
+    assert.equal(privateHost(host(address)), false, address);
+  }
 });
 
 test("runFolder makes a sortable, file-safe name", () => {
@@ -105,6 +145,62 @@ test("exclusive runs one task at a time and survives a failure", async () => {
   assert.deepEqual(order, ["start a", "end a", "start b", "end b", "start c", "end c"]);
   assert.equal(results[0].status, "rejected");
   assert.equal(results[2].value, "c");
+});
+
+function stubborn() {
+  const child = new EventEmitter();
+  child.exitCode = null;
+  child.signalCode = null;
+  child.signals = [];
+  child.kill = (signal) => { child.signals.push(signal); };
+  return child;
+}
+
+test("runScript kills a child that ignores the stop, and the call still ends", async () => {
+  const child = stubborn();
+  const started = Date.now();
+  const result = await runScript("discover.mjs", [], { timeoutMs: 30, graceMs: 30, spawnFn: () => child, platform: "linux" });
+  assert.equal(result.code, 2);
+  assert.match(result.output, /Stopped after/);
+  assert.deepEqual(child.signals, ["SIGTERM", "SIGKILL"]);
+  assert.ok(Date.now() - started < 5_000);
+});
+
+test("runScript stops the child when the assistant cancels, and skips a run cancelled before it starts", async () => {
+  const child = stubborn();
+  const controller = new AbortController();
+  const pending = runScript("discover.mjs", [], { timeoutMs: 60_000, graceMs: 20, spawnFn: () => child, signal: controller.signal, platform: "linux" });
+  controller.abort();
+  setImmediate(() => child.emit("close", null, "SIGTERM"));
+  const result = await pending;
+  assert.equal(result.code, 2);
+  assert.match(result.output, /Cancelled by the assistant/);
+  let spawned = false;
+  const skipped = await runScript("discover.mjs", [], { timeoutMs: 60_000, spawnFn: () => { spawned = true; return stubborn(); }, signal: AbortSignal.abort() });
+  assert.equal(spawned, false);
+  assert.equal(skipped.code, 2);
+});
+
+test("runScript ends a Windows run with taskkill, which stops the whole process tree", async () => {
+  const child = stubborn();
+  child.pid = 4321;
+  const calls = [];
+  const { stopTree } = await import("../src/mcp-server.mjs");
+  stopTree(child, { platform: "win32", run: (command, args) => calls.push([command, ...args]) });
+  assert.deepEqual(calls, [["taskkill", "/pid", "4321", "/T", "/F"]]);
+  child.exitCode = 0;
+  stopTree(child, { platform: "win32", run: (command, args) => calls.push([command, ...args]) });
+  assert.equal(calls.length, 1, "a child that already ended is left alone");
+});
+
+test("runScript sends progress while a run goes on", async () => {
+  const child = stubborn();
+  const ticks = [];
+  const pending = runScript("discover.mjs", [], { timeoutMs: 60_000, spawnFn: () => child, onTick: (seconds) => ticks.push(seconds), tickMs: 10 });
+  await new Promise((done) => setTimeout(done, 45));
+  child.emit("close", 0, null);
+  assert.equal((await pending).code, 0);
+  assert.ok(ticks.length >= 2);
 });
 
 const sample = [
@@ -161,7 +257,7 @@ async function connected(options) {
 }
 
 test("the MCP server lists its tools with schemas", async () => {
-  const { client, close } = await connected({ root: join(tmpdir(), "a11y-mcp-none"), timeoutMs: 60_000, allowLocal: false });
+  const { client, close } = await connected({ root: join(tmpdir(), "a11y-mcp-none"), workspace: process.cwd(), timeoutMs: 60_000, allowLocal: false });
   try {
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map(({ name }) => name).sort(), ["audit_page", "explain_rule", "list_findings", "list_runs", "reading_order", "run_test_case", "selftest"]);
@@ -177,7 +273,7 @@ test("the MCP server lists its tools with schemas", async () => {
 
 test("the MCP tools answer, and refuse what they should, without a browser", async () => {
   const root = await mkdtemp(join(process.cwd(), ".mcp-test-"));
-  const { client, close } = await connected({ root, timeoutMs: 60_000, allowLocal: false });
+  const { client, close } = await connected({ root, workspace: process.cwd(), timeoutMs: 60_000, allowLocal: false });
   try {
     const report = join(root, "run", "discovery.json");
     await mkdir(join(root, "run"), { recursive: true });
@@ -217,5 +313,16 @@ test("the MCP tools answer, and refuse what they should, without a browser", asy
   } finally {
     await close();
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("without a working folder the server reads no case files", async () => {
+  const { client, close } = await connected({ root: join(tmpdir(), "a11y-mcp-none"), workspace: null, timeoutMs: 60_000, allowLocal: false });
+  try {
+    const refused = await client.callTool({ name: "run_test_case", arguments: { case_file: resolve("cases/candidates.json") } });
+    assert.equal(refused.isError, true);
+    assert.match(refused.content[0].text, /no working folder/);
+  } finally {
+    await close();
   }
 });
