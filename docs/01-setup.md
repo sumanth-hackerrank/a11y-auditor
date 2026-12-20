@@ -1,6 +1,6 @@
 # 1. Install and configure
 
-Use Node.js 24. Run commands from the repository root.
+Use Node.js 24.2 or later. Run commands from the repository root.
 
 ```sh
 npm ci
@@ -12,7 +12,30 @@ For a single headless smoke test, use `npm run verify:browser`. On Linux CI, ins
 
 ## macOS VoiceOver
 
-Open VoiceOver Utility and enable **Allow VoiceOver to be controlled with AppleScript** in General. In **System Settings → Privacy & Security → Accessibility**, allow the Terminal or IDE that launches the audit. If macOS asks for Automation access to VoiceOver, grant it for that launcher. Use a visible desktop session with a consistent English VoiceOver configuration.
+These steps are for macOS Ventura (13) and later, where the settings app is called System Settings.
+
+1. Open **VoiceOver Utility**: press Command-Space, type `VoiceOver Utility`, and press Return. It is also in Applications > Utilities. With VoiceOver on, VO-Fn-F8 opens it too.
+2. In the **General** category, turn on **Allow VoiceOver to be controlled with AppleScript**.
+3. Turn VoiceOver on once with Command-F5, close its welcome window if one shows, and turn it off again with Command-F5, so the window does not appear during an audit.
+4. Run `npm run audit`. The first time, macOS asks whether the app you started it from (for example "Terminal", "iTerm" or "Visual Studio Code") may control "VoiceOver". Click **Allow** (**OK** on older macOS).
+5. If you clicked **Don't Allow**, or the run says "VoiceOver speech is unavailable", open **System Settings > Privacy & Security > Automation**. Find your terminal or editor, and turn on **VoiceOver** under it. An app is listed there only after it has asked once, so run the audit first.
+
+Use a visible, unlocked desktop session with English VoiceOver. VoiceOver talks while the audit runs.
+
+### When macOS needs Accessibility permission
+
+The default driver does not need it: it reads VoiceOver's speech through AppleScript, and Playwright sends the keys to the browser. Two things do need it, because they press keys as a person would:
+
+- **Safari runs** of the accuracy check (`npm run aria-at -- --aria-at ../aria-at --browser safari`, see [step 9](11-accuracy-and-ai.md)), which send keys through System Events. macOS also asks to let your terminal control "Safari" and "System Events"; click **Allow** for both.
+- **The Guidepup driver** (`--mac-driver guidepup`).
+
+To give it:
+
+1. Open **System Settings > Privacy & Security > Accessibility**.
+2. Your terminal or editor is not in the list until you add it. Click the **+** button below the list, choose the app (Terminal is in Applications > Utilities), and click **Open**. macOS may ask for your password or Touch ID.
+3. Make sure the switch next to the app is on, then quit and reopen that app.
+
+`npx guidepup setup` can make these changes for you only where it may edit macOS's privacy database, which needs System Integrity Protection turned off, as on CI runners. On your own Mac, use the steps above instead. [Guidepup's manual setup](https://www.guidepup.dev/docs/guides/manual-voiceover-setup) and [Apple's guide to Accessibility permission](https://support.apple.com/guide/mac-help/mh43185/mac) have the same steps.
 
 ```sh
 npm run audit

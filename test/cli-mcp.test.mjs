@@ -32,9 +32,9 @@ test("doctor flags an old Node and reports the platform's reader", async () => {
   assert.equal((await doctor({ node: "24.1.0", platform: "linux", env: {} })).ok, false);
   assert.match((await doctor({ node: "24.2.0", platform: "linux", env: {} })).lines[0], /^ok: Node 24\.2\.0$/);
   const mac = await doctor({ node: "24.2.0", platform: "darwin", env: {} });
-  assert.ok(mac.lines.some((line) => /VoiceOver audits run/.test(line)));
+  assert.ok(mac.lines.some((line) => /Allow VoiceOver to be controlled with AppleScript/.test(line)));
   const windows = await doctor({ node: "24.2.0", platform: "win32", env: {} });
-  assert.ok(windows.lines.some((line) => /NVDA audits run/.test(line)));
+  assert.ok(windows.lines.some((line) => /npx --package @guidepup\/setup guidepup setup, then npx --package @guidepup\/setup guidepup install nvda/.test(line)));
 });
 
 test("run passes the arguments through and returns the child's exit code", async () => {

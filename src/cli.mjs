@@ -67,10 +67,11 @@ export async function doctor({ platform = process.platform, node = process.versi
     lines.push(`missing: Playwright (${error.message})`);
     ok = false;
   }
-  const reader = { darwin: "VoiceOver", win32: "NVDA" }[platform];
-  lines.push(reader
-    ? `info: ${reader} audits run on this computer after a one-time setup (run: npx @guidepup/setup)`
-    : "info: no screen reader on this system; use --browser-only or --reader virtual");
+  const setup = {
+    darwin: "info: VoiceOver audits need a one-time setup: in VoiceOver Utility > General, turn on \"Allow VoiceOver to be controlled with AppleScript\", then allow the prompt to control VoiceOver (docs/01-setup.md)",
+    win32: "info: NVDA audits need a one-time setup (run: npx --package @guidepup/setup guidepup setup, then npx --package @guidepup/setup guidepup install nvda)",
+  }[platform];
+  lines.push(setup ?? "info: no screen reader on this system; use --browser-only or --reader virtual");
   try {
     const { resolveAi } = await import("./ai-models.mjs");
     const ai = await resolveAi(env);

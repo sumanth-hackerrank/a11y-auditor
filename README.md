@@ -6,7 +6,7 @@ Its accuracy is measured against W3C ARIA-AT, where people recorded what screen 
 
 ## Five-minute quick start
 
-You need Node.js 24 and Git.
+You need Node.js 24.2 or later and Git.
 
 ### Any computer: browser only (no screen reader)
 
@@ -22,9 +22,18 @@ Open `results/browser-only.html`. Browser-only mode checks keyboard focus and th
 
 ### macOS with VoiceOver
 
-1. Open **VoiceOver Utility**, and under General turn on **Allow VoiceOver to be controlled with AppleScript**.
-2. In **System Settings > Privacy & Security > Accessibility**, allow the Terminal or editor you run the audit from.
-3. Run:
+One-time setup:
+
+1. Open **VoiceOver Utility**: press Command-Space, type `VoiceOver Utility`, and press Return. It is also in Applications > Utilities.
+2. In the **General** category, turn on **Allow VoiceOver to be controlled with AppleScript**.
+3. Turn VoiceOver on once with Command-F5, close its welcome window if one shows, and turn it off again with Command-F5, so the window does not appear during an audit.
+4. Run the audit below. The first time, macOS asks whether your terminal (for example "Terminal" or "Visual Studio Code") may control "VoiceOver". Click **Allow** (**OK** on older macOS).
+
+If you clicked **Don't Allow**, open **System Settings > Privacy & Security > Automation**, find your terminal or editor in the list, and turn on **VoiceOver** under it. An app appears in that list only after it has asked once.
+
+The audit itself needs no Accessibility permission: the default driver only reads VoiceOver through AppleScript, and the keys go to the browser through Playwright. Accessibility is needed only for [Safari runs and `--mac-driver guidepup`](docs/01-setup.md#when-macos-needs-accessibility-permission).
+
+Then run:
 
 ```sh
 npm ci
