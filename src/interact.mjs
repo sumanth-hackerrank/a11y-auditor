@@ -638,8 +638,11 @@ export async function probeInteractions(browser, { url, ready, submitForms, reco
           return onContent || told || shadowTold;
         });
         if (!landed) await report("sr-route-focus", trigger, `${names.get(index)} changed the page to ${new URL(page.url()).pathname} without loading a new page, but focus did not move to the new content and nothing was announced.`);
-        // Give the app a moment to set the new title, as frameworks do after rendering.
-        const titleAfter = await page.evaluate(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); return document.title; });
+        // Frameworks set the new title after rendering, sometimes after loading data, so wait up to 1.5 seconds for it.
+        const titleAfter = await page.evaluate(async (previous) => {
+          for (const end = performance.now() + 1500; performance.now() < end && document.title === previous;) await new Promise((resolve) => setTimeout(resolve, 100));
+          return document.title;
+        }, titleBefore);
         if (titleAfter === titleBefore) await report("sr-route-title", trigger, `${names.get(index)} changed the page to ${new URL(page.url()).pathname} without loading a new page, but the title stayed ${JSON.stringify(titleBefore)}.`);
       }
       // A message such as a toast must reach a screen reader too: a live region, or focus moved to it.
