@@ -676,10 +676,11 @@ function collect() {
     const ownText = clean([...element.childNodes].filter((child) => child.nodeType === Node.TEXT_NODE).map((child) => child.data).join(" "));
     const name = nameOf(control);
     if (!ownText && !element.children.length && coloured && round && box.width >= 4 && box.width <= 16 && Math.abs(box.width - box.height) <= 2) {
-      if (!meaningful.test(name) && !described(control)) indicators.push({ element, control, kind: "dot" });
+      if (!meaningful.test(name.replace(/\d+/g, " $& ")) && !described(control)) indicators.push({ element, control, kind: "dot" });
     } else if (/^\d{1,3}\+?$/.test(ownText) && (coloured || round) && clean(shown(control)) !== ownText) {
       const without = clean(name.replace(/\d+\+?/g, " "));
-      const counted = name.includes(ownText.replace("+", "")) && meaningful.test(name);
+      // Hidden words often follow the number with no space ("3unread"), so digits are set apart first.
+      const counted = name.includes(ownText.replace("+", "")) && meaningful.test(name.replace(/\d+/g, " $& "));
       if (!counted && !described(control) && (without.match(/\p{L}+/gu) ?? []).length <= 2) indicators.push({ element, control, kind: "count" });
     }
   }
