@@ -213,7 +213,10 @@ function collect() {
     const around = block ? clean(shown(block).replace(shown(element), " ")) : "";
     const described = (element.getAttribute("aria-describedby") ?? "").split(/\s+/)
       .map((id) => clean(document.getElementById(id)?.textContent)).join(" ");
-    return clean(`${around} ${described} ${element.title ?? ""}`);
+    // The heading of the article or section the link is in also counts (WCAG technique H80).
+    const section = element.closest("article,section,[role=article],[role=region]");
+    const heading = section?.querySelector(headings);
+    return clean(`${around} ${described} ${element.title ?? ""} ${heading ? nameOf(heading) : ""}`);
   };
   const words = (value) => (value.match(/\p{L}{3,}/gu) ?? []).length;
   for (const [name, group] of groupBy(links.filter(nameOf), nameOf)) {
