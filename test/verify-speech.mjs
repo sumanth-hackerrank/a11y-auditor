@@ -143,7 +143,9 @@ try {
   assert.deepEqual(await details('<a role="button" href="/a">Exercises</a><a href="/b">Exercises</a>'), [], "A button and a link can share a name");
   assert.deepEqual(await details('<div style="display:flex;flex-direction:column-reverse"><p>Second step</p><p>First step</p></div>'), ["sr-reading-order advisory"]);
   const dot = '<img alt="The Podcast" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">';
-  assert.deepEqual(await details(`<a href="/p" aria-label="Audio: The Podcast, part 1">${dot}The Podcast, part 1</a>`), [], "A label on the control replaces the image text");
+  assert.deepEqual(await details(`<a href="/p" aria-label="The Podcast, part 1, audio">${dot}The Podcast, part 1</a>`), [], "A label on the control replaces the image text");
+  // Voice Control matches the start of the name, so a label that only contains the visible text is advisory.
+  assert.deepEqual(await details(`<a href="/p" aria-label="Audio: The Podcast, part 1">${dot}The Podcast, part 1</a>`), ["sr-voice-control-name advisory"]);
   assert.deepEqual(await details(`<a href="/p">${dot}The Podcast</a>`), ["sr-redundant-image-name advisory"]);
   assert.deepEqual(await details('<a href="/in" title="Company on LinkedIn">\uF0E1</a>'), [], "The title is spoken");
   assert.deepEqual(await details('<a href="/in">\uF0E1</a>'), ["sr-symbol-name needs-review"]);
