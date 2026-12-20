@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 import { chromium } from "playwright";
 import { grantPermissions, mediaArguments } from "./consent.mjs";
 import { findPages } from "./crawl.mjs";
-import { exploreOptions, requireTestSite, scanState } from "./discover.mjs";
+import { exploreOptions, judgmentModels, requireTestSite, scanState } from "./discover.mjs";
 import { redactEvidence } from "./evidence.mjs";
 import { readJson, supportedUrl, writeJson } from "./files.mjs";
 import { readThrough } from "./reading-order.mjs";
@@ -94,10 +94,11 @@ async function main() {
     role: { type: "string" }, "storage-state": { type: "string" }, "landing-ready": { type: "string" }, "test-site": { type: "string" },
     "private-evidence": { type: "boolean" }, "masked-evidence": { type: "boolean" }, "keep-cookies": { type: "boolean" }, "deny-permissions": { type: "boolean" },
     waivers: { type: "string" },
-    explore: { type: "string" }, "explore-seed": { type: "string" }, "aria-baselines": { type: "string" }, "update-aria-baselines": { type: "boolean" },
+    explore: { type: "string" }, "explore-seed": { type: "string" }, "aria-baselines": { type: "string" }, "update-aria-baselines": { type: "boolean" }, "ai-judgment": { type: "boolean" },
   } });
   const waivers = await loadWaivers(values.waivers ?? "a11y-waivers.json");
   const explore = exploreOptions(values);
+  const aiJudgment = values["ai-judgment"] ? await judgmentModels() : null;
   const folder = resolve(values.output);
   const [observedFile, approvedFile] = [join(folder, "observed.json"), join(folder, "approved.json")];
   if (values.approve) {
@@ -145,7 +146,7 @@ async function main() {
           browserName: "chromium", interact, submitForms: values["submit-empty-forms"], openStates: true, waivers,
           explore: explore.presses, exploreSeed: explore.seed,
           ariaBaseline: values["aria-baselines"] && join(values["aria-baselines"], baselineName(address)),
-          updateAria: values["update-aria-baselines"],
+          updateAria: values["update-aria-baselines"], aiJudgment,
         });
         console.log(`${name}: ${runs[index].result}`);
       }

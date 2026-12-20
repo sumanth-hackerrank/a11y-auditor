@@ -50,7 +50,7 @@ export function actGate(scores, thresholds = {}) {
 const types = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml", ".mp3": "audio/mpeg", ".mp4": "video/mp4", ".webm": "video/webm", ".vtt": "text/vtt" };
 
 // Serves the test cases at the paths they use, /WAI/content-assets/wcag-act-rules/...
-async function serveAct(folder) {
+export async function serveAct(folder) {
   const root = resolve(folder);
   const prefix = "/WAI/content-assets/wcag-act-rules/";
   const server = createServer(async (request, response) => {

@@ -428,6 +428,27 @@ export const speechRules = {
     fix: ["Offer another way that needs no puzzle, such as a code sent by email, a passkey, or an audio and visual pair of tests with help available.", "Object recognition, or recognising content the person gave the site, is allowed."],
     verify: ["Find a way to continue without solving a puzzle, doing arithmetic, or copying characters."],
   },
+  // AI findings: advisory, with the model's evidence and confidence. See src/ai-judgment.mjs.
+  "ai-alt-text": {
+    checkpoint: "1.1.1.b", result: "advisory", severity: "Serious", ai: true, help: "AI finding: the text alternative may not fit the image.",
+    fix: ["Write alt text that gives the image's information or function in this page, including any text shown in the image."],
+    verify: ["Read the alt text without the image. It gives what a sighted reader gets from the picture."],
+  },
+  "ai-link-purpose": {
+    checkpoint: "2.4.4.a", result: "advisory", severity: "Moderate", ai: true, help: "AI finding: the link or button may not say where it goes or what it does.",
+    fix: ["Name the destination or action in the link or button text, or in the sentence around a link."],
+    verify: ["Read the name with its sentence or list item. It says where the link goes or what the button does."],
+  },
+  "ai-heading-descriptive": {
+    checkpoint: "2.4.6.a", result: "advisory", severity: "Moderate", ai: true, help: "AI finding: the heading may not describe its section.",
+    fix: ["Make the heading name what the section below it is about."],
+    verify: ["Read only the headings, as in a screen reader's headings list. Each says what its section holds."],
+  },
+  "ai-label-descriptive": {
+    checkpoint: "2.4.6.b", result: "advisory", severity: "Moderate", ai: true, help: "AI finding: the label may not say what to enter.",
+    fix: ["Make the label say what information goes in the field, with any format it needs."],
+    verify: ["Read the label alone. It says what to type or choose."],
+  },
   "pdf-not-accessible": {
     checkpoint: "pdf-ua", result: "needs-review", severity: "Serious", help: "A linked PDF fails PDF/UA checks.",
     fix: ["Export the PDF as tagged from its source (Word, InDesign) with headings, alternative text, and the document language set, or offer the same content as a web page."],
@@ -480,7 +501,7 @@ export function speechRule(id, checkpoint = speechRules[id].checkpoint) {
   const { title, slug, page, level } = speechCheckpoints[checkpoint];
   return {
     id, description: `${checkpoint} ${title}. ${page ? `Guideline page ${page}` : `WCAG Level ${level}, outside the Deque checklist`}.`, help, url: understanding(slug), severity,
-    tags: ["screen-reader", checkpoint, `wcag${checkpoint.split(".").slice(0, 3).join("")}`],
+    tags: ["screen-reader", checkpoint, `wcag${checkpoint.split(".").slice(0, 3).join("")}`, ...(speechRules[id].ai ? ["ai-finding"] : [])],
   };
 }
 

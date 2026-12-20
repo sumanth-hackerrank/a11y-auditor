@@ -1,0 +1,32 @@
+{
+  "about": "The last measured agreement of each AI judgment check with expert verdicts, from the ai-judgment workflow (JUDGMENT_SUMMARY). Update it from a run; the coverage map and the report read it. A kind marked automated here must stay automated, or CI fails.",
+  "measured": "2026-12-20",
+  "models": {
+    "text": "Ollama qwen2.5:7b",
+    "vision": "Ollama qwen2.5vl:3b"
+  },
+  "agreement": {
+    "image": {
+      "cases": 10,
+      "agreement": 0.4
+    },
+    "link": {
+      "cases": 21,
+      "agreement": 0.667
+    },
+    "heading": {
+      "cases": 12,
+      "agreement": 0.917
+    },
+    "label": {
+      "cases": 15,
+      "agreement": 0.8
+    }
+  },
+  "status": {
+    "image": "ai-assisted",
+    "link": "ai-assisted",
+    "heading": "ai-assisted",
+    "label": "ai-assisted"
+  }
+}

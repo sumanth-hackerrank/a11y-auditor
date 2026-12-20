@@ -1,0 +1,65 @@
+{
+  "about": "Labeled pages for the AI judgment checks: passed means a careful tester would accept every item of that kind on the page; failed means at least one fails.",
+  "pages": [
+    {
+      "page": "image-sign-good.html",
+      "kind": "image",
+      "expected": "passed"
+    },
+    {
+      "page": "image-sign-bad.html",
+      "kind": "image",
+      "expected": "failed"
+    },
+    {
+      "page": "image-chart-good.html",
+      "kind": "image",
+      "expected": "passed"
+    },
+    {
+      "page": "image-chart-bad.html",
+      "kind": "image",
+      "expected": "failed"
+    },
+    {
+      "page": "link-good.html",
+      "kind": "link",
+      "expected": "passed"
+    },
+    {
+      "page": "link-bad.html",
+      "kind": "link",
+      "expected": "failed"
+    },
+    {
+      "page": "button-good.html",
+      "kind": "link",
+      "expected": "passed"
+    },
+    {
+      "page": "button-bad.html",
+      "kind": "link",
+      "expected": "failed"
+    },
+    {
+      "page": "heading-good.html",
+      "kind": "heading",
+      "expected": "passed"
+    },
+    {
+      "page": "heading-bad.html",
+      "kind": "heading",
+      "expected": "failed"
+    },
+    {
+      "page": "label-good.html",
+      "kind": "label",
+      "expected": "passed"
+    },
+    {
+      "page": "label-bad.html",
+      "kind": "label",
+      "expected": "failed"
+    }
+  ]
+}

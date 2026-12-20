@@ -1,0 +1,5 @@
+{
+  "about": "An AI judgment check counts as automated when it agrees with expert verdicts on at least this share of labeled cases (and on at least 8 cases). Below that, its findings are marked AI-assisted, needs review. minConfidence is how sure the model must be before a page counts as failed.",
+  "automatedAt": 0.95,
+  "minConfidence": 0.6
+}

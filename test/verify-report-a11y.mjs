@@ -9,6 +9,8 @@ import { chromium } from "playwright";
 import { keyboardPass } from "../src/keyboard.mjs";
 
 const reports = ["results/sequence-control.html", "results/browser-verification.html", "results/discovery-fixture.html", "results/video-browser-all.html"];
+// The slide decks in docs/slides are checked with axe-core too; their keyboard use is the deck's own buttons.
+const decks = ["docs/slides/demo.html", "docs/slides/deep-dive.html"];
 const browser = await chromium.launch();
 const problems = [];
 try {
@@ -34,8 +36,19 @@ try {
       await page.close();
     }
   }
+  for (const deck of decks) {
+    for (const scheme of ["light", "dark"]) {
+      const page = await browser.newPage({ colorScheme: scheme, viewport: { width: 1280, height: 800 } });
+      await page.route(/fonts\.(googleapis|gstatic)\.com/, (route) => route.abort());
+      await page.goto(pathToFileURL(resolve(deck)).href);
+      await page.evaluate(axe.source);
+      const { violations } = await page.evaluate(() => window.axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] }));
+      for (const violation of violations) problems.push(`${deck} (${scheme}): ${violation.id} on ${violation.nodes.length} elements, first ${violation.nodes[0]?.target.join(" ")}`);
+      await page.close();
+    }
+  }
 } finally {
   await browser.close();
 }
 assert.deepEqual(problems, [], `The report has accessibility problems:\n${problems.join("\n")}`);
-console.log(`Checked ${reports.length} reports in light and dark mode: no axe-core violations and no keyboard problems.`);
+console.log(`Checked ${reports.length} reports and ${decks.length} slide decks in light and dark mode: no axe-core violations and no keyboard problems.`);

@@ -105,6 +105,7 @@ Environment variables, all optional:
 | `GROQ_API_KEY` | none | Groq free tier key |
 | `AI_GATEWAY_API_KEY` | none | Vercel AI Gateway key, with `A11Y_AI_MODEL` set to a gateway model ID |
 | `A11Y_PLAN_MODEL`, `A11Y_JUDGE_MODEL` | none | older names for the model, still read |
+| `A11Y_VISION_MODEL` | none | the vision model for AI judgment checks on images, such as `qwen2.5vl:3b`; without one, alt text is not judged, because a text model cannot see the picture |
 | `A11Y_VERAPDF` | `verapdf` | path to the veraPDF command, for checking linked PDFs |
 | `A11Y_VIDEO` | `off` | video of each run: `off`, `failures` (keep it only when the run did not pass), or `all`; `--video` on `audit` and `suite` does the same |
 | `A11Y_VIDEO_SIZE` | `medium` | `small` (640x360), `medium` (960x540), `large` (1280x720), or `WIDTHxHEIGHT` up to 1920x1080; `--video-size` does the same |
@@ -211,7 +212,7 @@ A11Y_VIDEO=failures A11Y_VIDEO_SIZE=small npm run suite   # only runs that did n
 So that nobody has to test these features by hand, CI fails when any of these slips:
 
 - **The practice site.** `npm run selftest` scans `fixtures/practice`, where each page has a planted bug (a missing label, a focus trap, a silent toast, a broken skip link, links called "Read more", an order that flips at 320 pixels, and more). Every bug must be caught, the clean pages must stay clean, and where a page names a fix the right suggested fix must come with the finding ("Right fix suggested for N of M"), on Linux, macOS, and Windows.
-- **ARIA-AT accuracy.** A full accuracy run must stay at or above `accuracy-thresholds.json`, the best measured scores for NVDA, VoiceOver in Chrome, and VoiceOver in Safari.
+- **ARIA-AT accuracy.** A full accuracy run must stay at or above `accuracy-thresholds.json`: the best measured scores for NVDA and VoiceOver in Chrome, and a lower floor for VoiceOver in Safari, whose agreement varied from 95.0% to 98.9% between runs on the same 281 assertions.
 - **The AI reviewers.** Five seeded diffs with known bugs (`test/review-calibration`) must be caught by the judges at the rate in `A11Y_REVIEW_MIN_CATCH`.
 - **Unit tests and fixture runs** on every push, with real VoiceOver and NVDA on the sample journey.
 
@@ -253,9 +254,31 @@ These came from asking what a careful tester does that scripted checks usually m
 - **Signing in (WCAG 3.3.8).** Pasting into password and code fields must work (`sr-paste-blocked`), sign-in fields should say what they are with `autocomplete` (`sr-autocomplete-missing`), and a sum or copy-the-characters test needs another way past it (`sr-cognitive-test`).
 - **Linked PDFs.** If the free [veraPDF](https://verapdf.org) command line tool is installed (or `A11Y_VERAPDF` points to it), up to three same-site PDFs linked from each page are checked against PDF/UA (`pdf-not-accessible`). Without it, the report says the PDFs were not checked.
 
+## What is covered, and AI checks for the rest
+
+[docs/coverage.md](docs/coverage.md) lists all 55 WCAG 2.2 level A and AA success criteria and says, for each one, whether the auditor decides it fully, partly, or not at all, and which rules check it. It is generated from the rule tables by `node src/coverage-map.mjs`, a unit test fails if it is out of date, and every HTML report ends with the same map. A criterion with no finding is not a pass unless it is fully automated.
+
+Some checkpoints need judgment: whether alt text describes its image, whether a link or button says where it goes in its context, whether a heading describes its section, and whether a label says what to enter. `--ai-judgment` on `discover` or `auto` asks a model about each one:
+
+```sh
+npm run discover -- --url https://example.com --ai-judgment                      # auto-detects a CLI or Ollama
+A11Y_AI_PROVIDER=ollama A11Y_AI_MODEL=qwen2.5:7b A11Y_VISION_MODEL=qwen2.5vl:3b npm run discover -- --url https://example.com --ai-judgment
+```
+
+- Its findings are marked **AI finding**, say how sure the model was, and give its evidence. They are advisory and never change a verdict.
+- Images go to a vision model (`A11Y_VISION_MODEL`) with a screenshot of the image; text items go to the text model, several at a time.
+- **How far to trust each check is measured.** `node src/judgment-agreement.mjs --act <path>` runs each check on W3C ACT test cases for the same question and on the labeled pages in `fixtures/judgment`, and reports its agreement with the expert verdicts. Only a check that agrees on at least 95% of cases (and on at least 8) counts as automated; the rest are marked "AI-assisted, needs review". The last measured numbers live in `ai-agreement.json`, which the coverage map and the reports read, and the weekly AI judgment workflow fails if a check marked automated falls below the bar.
+
 ## Multi-model review of pull requests
 
 Every pull request gets a review from several AI models (`.github/workflows/ai-pr-review.yml`). Each model reads the changed code in parts and lists real problems with a line and a fix. Findings that two or more models raise near the same line come first; findings from one model are listed for a person to judge. They are posted as one review on the pull request. By default two open models run in Ollama on the runner (`qwen2.5-coder:7b` and `llama3.1:8b`), so no key is needed. To change them, set the repository variable `A11Y_REVIEW_MODELS`, for example `ollama:qwen2.5-coder:7b,gemini:gemini-2.5-flash,groq:llama-3.3-70b-versatile`, with the matching secrets. Locally, `A11Y_REVIEW_MODELS=cli:claude,ollama:qwen2.5-coder:7b node src/pr-review.mjs --base origin/main` prints the same review. The review never blocks a merge.
+
+## Slide decks
+
+- [A short demo](docs/slides/demo.html): what the auditor does, in eleven slides.
+- [The deep dive](docs/slides/deep-dive.html): every decision, test, measurement, gate, setting, and limitation.
+
+Open either file in a browser and move with the arrow keys or the Previous and Next buttons.
 
 ## All the guides
 
