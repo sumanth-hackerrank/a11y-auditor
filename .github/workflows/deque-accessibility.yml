@@ -92,6 +92,7 @@ jobs:
       native: ${{ steps.plan.outputs.native }}
       cases: ${{ steps.plan.outputs.cases }}
       count: ${{ steps.plan.outputs.count }}
+      silent: ${{ steps.plan.outputs.silent }}
     steps:
       - uses: actions/checkout@v4
         with:
