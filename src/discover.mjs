@@ -9,6 +9,7 @@ import { captureStep } from "./capture.mjs";
 import { explore } from "./explorer.mjs";
 import { checkAriaSnapshot } from "./aria-snapshot.mjs";
 import { checkPdfs } from "./pdf-check.mjs";
+import { checkCaptions } from "./media-check.mjs";
 import { judge, judgmentFindings, judgmentItems } from "./ai-judgment.mjs";
 import { loadAgreement } from "./coverage-map.mjs";
 import { resolveAi } from "./ai-models.mjs";
@@ -119,9 +120,14 @@ async function scanOpened(page, run, output, state) {
   for (const finding of speech.findings.filter((_finding, index) => inside[index])) await recordSpeech(page, run, output, { ...finding, state });
 }
 
+// What each page's scan listed for the checks that compare pages (site-checks.mjs). Kept out of the saved report.
+const sites = new WeakMap();
+export const pageSite = (run) => sites.get(run) ?? null;
+
 async function scanPage(page, run, output) {
   // Inspect speech first: axe.run and screenshots can scroll or change the page.
   const speech = await scanSpeech(page);
+  if (speech.site) sites.set(run, { ...speech.site, url: page.url() });
   await page.evaluate(axe.source);
   const results = await page.evaluate(() => window.axe.run(document, {
     resultTypes: ["violations", "incomplete", "passes", "inapplicable"],
@@ -262,6 +268,7 @@ export async function scanState(browser, state, { url, target, source, browserNa
     const pdfs = await checkPdfs(page).catch((error) => ({ findings: [], note: ` Linked PDFs could not be checked: ${error.message}` }));
     for (const finding of pdfs.findings) await recordSpeech(page, run, source, { ...finding, frame: page.mainFrame() });
     run.coverage += pdfs.note;
+    for (const finding of await checkCaptions(page).catch(() => [])) await recordSpeech(page, run, source, { ...finding, frame: page.mainFrame() });
     video?.phase("Tabbing through the page");
     await trace(page, run, source, tabLimit);
     if (!state.actions.length) {

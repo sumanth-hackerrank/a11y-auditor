@@ -16,6 +16,7 @@ Open `results/auto/index.html`. Use it only on a site that you are allowed to te
 4. Opens menus, tabs, sections, and dialogs, and scans what they reveal. The report names the control that was pressed.
 5. With `--voiceover` on a Mac, lets VoiceOver read each page. With `--nvda` on Windows, NVDA does. Leave the computer alone during this part.
 6. Lists a problem that repeats on several pages, or after several buttons, once.
+7. Compares the pages with each other. It flags a link to one address, or a control with one id, that is named differently on two pages, and one title used by pages whose main headings differ. Both are for a person to confirm.
 
 The overview lists every page that was found but not tested, with the reason. Pages that open only through buttons are not found. Give their address in a separate run.
 

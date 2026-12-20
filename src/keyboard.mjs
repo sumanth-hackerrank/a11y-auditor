@@ -345,7 +345,11 @@ export async function keyboardMarkup(page) {
     const facts = (elements) => ({ targets: elements.slice(0, 10).map((element) => window.axe.utils.getSelector(element)), html: elements[0].cloneNode(false).outerHTML.slice(0, 1200), count: elements.length,
       computed: { name: window.axe.commons.text.accessibleText(elements[0]), role: window.axe.commons.aria.getRole(elements[0]) } });
     const result = [];
-    if (keys.length) result.push({ rule: "kb-shortcut", summary: `The page defines access keys: ${keys.slice(0, 8).map((element) => element.accessKey).join(", ")}. Check them against browser and screen reader keys.`, ...facts(keys) });
+    // In Chrome and Safari on a Mac an access key is Control+Option plus the key: VoiceOver's own modifier.
+    // In Chrome and Edge on Windows it is Alt plus the key, and Alt+D, Alt+E, and Alt+F belong to the browser.
+    const letters = keys.map((element) => element.accessKey).slice(0, 8);
+    const browserKeys = letters.filter((key) => /^[def]$/i.test(key));
+    if (keys.length) result.push({ rule: "kb-shortcut", summary: `The page defines access keys: ${letters.join(", ")}. On a Mac they are Control+Option plus the key, which VoiceOver uses for its own commands (${letters.map((key) => `VO+${key.toUpperCase()}`).join(", ")}), so VoiceOver users cannot use them.${browserKeys.length ? ` On Windows, Alt+${browserKeys.map((key) => key.toUpperCase()).join(", Alt+")} also belong to the browser.` : ""} Check them with NVDA and VoiceOver running.`, ...facts(keys) });
     if (mute.length) result.push({ rule: "kb-no-key-handler", summary: `${mute.length} custom control${mute.length === 1 ? " has" : "s have"} a click handler but no key handler. Press Enter and Space to check.`, ...facts(mute) });
     window.axe.teardown();
     return result;

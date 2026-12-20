@@ -38,10 +38,33 @@ const patterns = {
   "sr-autocomplete-missing": ["<form><label>Username <input name='username'></label></form>", "<form><label>Username <input name='username' autocomplete='username'></label></form>"],
   "sr-cognitive-test": ["<form><label>What is 3 + 4? <input name='sum'></label><p><a href='/help'>Help</a></p></form>", "<form><label>What is 3 + 4? <input name='sum'></label><button type='button'>Email me a code instead</button></form><p>Solve the equation shown below.</p><p>What is the size of the picture frame?</p>"],
   "sr-language-page": [`<p>${long}. ${long}.</p>`, "<p>This is the page that you read with a screen reader, and it is in the language that the page declares for you.</p>", "fr"],
+  // Screen reader topics from the team's KT sessions.
+  "sr-placeholder-label": ['<p><input placeholder="Email address"></p>', '<p><label for="e">Email address</label> <input id="e" placeholder="name@example.com"></p>'],
+  "sr-strikethrough": ['<p>Price: <span style="text-decoration:line-through">$40</span> $30</p>', '<p>Price: <s>$40</s> $30</p><p>Old price <span style="text-decoration:line-through">$40</span>, now $30</p>'],
+  "sr-layout-relation": ['<div style="width:400px"><p style="margin:0 200px 0 0">Hi, are you free at 3?</p><p style="margin:0 0 0 200px">Yes, see you then.</p><p style="margin:0 200px 0 0">Great, thanks.</p></div>',
+    '<div style="width:400px"><p style="margin:0 200px 0 0">Ana: Hi, are you free at 3?</p><p style="margin:0 0 0 200px">You: Yes, see you then.</p><p style="margin:0 200px 0 0">Ana: Great, thanks.</p></div>'],
+  "sr-layout-relation replies": ['<div><p>Great article.</p><p style="margin-left:40px">I agree with this.</p><p style="margin-left:80px">Me too, thanks.</p></div>',
+    '<ul><li>Great article.<ul><li>I agree with this.<ul><li>Me too, thanks.</li></ul></li></ul></li></ul>'],
+  "sr-image-of-text": ['<h2><img alt="Our summer sale starts today" width="300" height="40" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></h2>',
+    '<h2>Our summer sale starts today</h2><p><a href="/"><img alt="Acme Shoes" width="80" height="40" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></a></p><img alt="A child laughing on a beach" width="300" height="200" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">'],
+  "sr-moving-no-pause": ['<style>@keyframes slide{to{transform:translateX(-50px)}}.ticker{animation:slide 10s linear infinite}.blink{animation:slide 1s 1}</style><p class="ticker">Breaking news: the office opens on Monday</p>',
+    '<style>@keyframes slide{to{transform:translateX(-50px)}}.ticker{animation:slide 10s linear infinite}.blink{animation:slide 1s 1}</style><div><p class="ticker">Breaking news: the office opens on Monday</p><button type="button">Pause news ticker</button></div><p class="blink">Saved</p>'],
+  "sr-silent-indicator": ['<button type="button">Filters<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#0a0;margin-left:4px"></span></button>',
+    '<button type="button" aria-describedby="f">Filters<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#0a0;margin-left:4px"></span></button><p id="f">2 filters applied</p><p><a href="/inbox">Inbox <span style="background:#c00;color:#fff;border-radius:8px;padding:0 4px">3<span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">unread</span></span></a></p>'],
+  "sr-silent-indicator count": ['<p><a href="/help">Help <span style="background:#c00;color:#fff;border-radius:8px;padding:0 4px">1</span></a></p>', '<p><a href="/help">Help <span style="background:#c00;color:#fff;border-radius:8px;padding:0 4px">1<span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">unread notification</span></span></a></p>'],
+  "sr-tooltip-not-linked": ['<button>Info</button><div role="tooltip">Opens the help centre</div>', '<button aria-describedby="t">Info</button><div role="tooltip" id="t">Opens the help centre</div>'],
+  "sr-chart-data": ['<canvas width="300" height="150"></canvas>', '<canvas width="300" height="150" role="img" aria-label="Sales by month: January 10, February 20"></canvas>'],
+  "sr-alt-redundant": ['<img alt="Image of a red bicycle" width="100" height="80" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">',
+    '<img alt="A red bicycle" width="100" height="80" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="><figure><img alt="" width="100" height="80" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="><figcaption>A red bicycle</figcaption></figure>'],
+  "sr-link-no-context": ['<div><a href="/news">Read more</a></div>', '<p><a href="/news">Read more about the office opening</a></p>'],
 };
 // Seeded in verify-interact.mjs, in the practice site that npm run selftest checks, or in the patterns above.
 const interactRules = ["sr-change-silent", "sr-message-silent", "nav-ambiguous-links", "sr-abbreviation", "sr-decorative-alt", "sr-link-as-button", "sr-no-bypass", "sr-opened-silently", "sr-dialog-role",
   "sr-dialog-focus", "sr-form-message-silent", "sr-error-not-identified", "sr-error-not-associated", "sr-state-not-updated", "sr-route-focus",
+  // Seeded on the practice site (a message that vanishes, an app page that keeps its title, a tooltip shown only on hover).
+  "sr-message-brief", "sr-route-title",
+  // Pages compared with each other, and captions files: unit-tested in test/site-checks.test.mjs and test/media-check.test.mjs.
+  "sr-inconsistent-name", "sr-repeated-title", "sr-captions-incomplete",
   // Needs veraPDF, so its report reading is unit-tested instead (test/pdf-check.test.mjs).
   "pdf-not-accessible",
   // AI findings are measured against expert verdicts by src/judgment-agreement.mjs instead.
@@ -66,7 +89,7 @@ try {
   const expected = {
     "sr-label-in-name": "#label", "sr-redundant-image-name": "#stutter", "sr-placeholder-alt": "#file", "sr-exposed-svg": "#icon",
     "sr-clickable-no-role": "#click", "sr-state-not-exposed": "#toggle", "sr-popup-state": "#menu", "sr-tabs-no-selection": "#tabs",
-    "sr-hidden-visible-text": "#hidden", "sr-repeated-name": ".remove", "sr-link-purpose": "#vague", "sr-ungrouped-options": "input",
+    "sr-hidden-visible-text": "#hidden", "sr-repeated-name": ".remove", "sr-link-no-context": "#vague", "sr-ungrouped-options": "input",
     "sr-symbol-name": "#symbol", "sr-long-heading": "#long", "sr-repeated-heading": "#twin",
     "sr-table-headers": "#table", "sr-visual-heading": "#heading", "sr-heading-name": "#renamed", "sr-visual-list": "#bullets", "sr-language-part": "#foreign",
     "sr-required-state": "#required", "sr-error-not-linked": "#invalid", "sr-silent-status": "#result", "sr-dialog-not-modal": "#dialog",
@@ -121,9 +144,10 @@ try {
     assert.deepEqual(skipped, []);
     return findings.map(({ rule }) => rule);
   };
-  for (const [rule, [faulty, corrected, lang]] of Object.entries(patterns)) {
-    assert.deepEqual(await markup(faulty, lang), [rule], `${rule} must find its fault and nothing else`);
-    assert.deepEqual(await markup(corrected), [], `${rule} must accept the corrected markup`);
+  for (const [key, [faulty, corrected, lang]] of Object.entries(patterns)) {
+    const rule = key.split(" ")[0];
+    assert.deepEqual(await markup(faulty, lang), [rule], `${key} must find its fault and nothing else`);
+    assert.deepEqual(await markup(corrected), [], `${key} must accept the corrected markup`);
   }
   const details = async (body) => {
     await single.setContent(`<!doctype html><html lang="en"><title>Label check</title><main><h1>Label</h1>${body}</main></html>`);

@@ -1,0 +1,8 @@
+- navigation "Main":
+  - link "Interviews":
+    - /url: /spa-title.html
+  - link "Scorecards":
+    - /url: /spa-title/scorecards
+- main:
+  - heading "Interviews" [level=1]
+  - paragraph: Your interviews this week.
