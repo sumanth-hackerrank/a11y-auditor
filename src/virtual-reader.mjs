@@ -95,6 +95,10 @@ export function virtualReader() {
       if (target ?? page) await attach(target ?? page);
       return run((name) => window.__guidepupVirtual.virtual[name](), command);
     },
+    // In a journey with roles, the reader follows the window brought to the front.
+    async focusPage(target) {
+      await attach(target);
+    },
     positions: false,
     async cursorNext(target) {
       if (target ?? page) await attach(target ?? page);

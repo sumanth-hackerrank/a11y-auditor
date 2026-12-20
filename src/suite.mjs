@@ -20,6 +20,8 @@ const suiteSchema = z.strictObject({
     url: text.optional(),
     ready: text.optional(),
     storageState: text.optional(),
+    // Signs the case's role (interviewer or candidate) in from environment variables before it runs.
+    signIn: z.boolean().optional(),
     shareUrl: text.optional(),
     artifactBaseUrl: text.optional(),
   })).min(1),
@@ -82,6 +84,7 @@ try {
           ...values, case: relativeToConfig(entry.plan), role: entry.role, report: source,
           url: entry.url, ready: entry.ready,
           "storage-state": entry.storageState && relativeToConfig(entry.storageState),
+          "sign-in": entry.signIn,
           "share-url": entry.shareUrl, "artifact-base-url": entry.artifactBaseUrl,
           "mac-driver": values["mac-driver"], "browser-only": values["browser-only"],
           baseline: values.baselines && join(values.baselines, `${entry.id}.json`), "update-baseline": values["update-baseline"],

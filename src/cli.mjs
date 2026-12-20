@@ -17,6 +17,7 @@ export const commands = {
   report: { script: "report.mjs", summary: "Rebuild the HTML report from saved JSON evidence." },
   plan: { script: "plan.mjs", summary: "Draft a test case for a page." },
   auth: { script: "auth.mjs", summary: "Save a signed-in session for audits of signed-in pages." },
+  "sign-in": { script: "sign-in.mjs", summary: "Sign the interviewer or candidate in from environment variables and save the session." },
   "aria-at": { script: "aria-at.mjs", summary: "Measure accuracy against the W3C ARIA-AT test results." },
   "ai-review": { script: "ai-review.mjs", summary: "Ask an AI model for a second opinion on a saved report." },
   vision: { script: "vision.mjs", summary: "Compare screenshots with what the screen reader said, with an AI model." },

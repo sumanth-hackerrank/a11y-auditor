@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sign in (practice)</title>
+<script>
+  // A signed-in interviewer is sent on to the dashboard, as on the real site.
+  if (document.cookie.split("; ").includes("practice_session=interviewer")) location.replace("dashboard.html");
+</script>
+<style>body{font:16px/1.5 system-ui,sans-serif;margin:2rem}[hidden]{display:none}label{display:block;margin:.5rem 0 .25rem}</style>
+</head>
+<body>
+<!-- A stand-in for the interviewer sign-in: email first, then password, with the same ids as the real page.
+     It keeps no password: a correct-looking submit only sets a practice cookie. -->
+<main>
+  <h1>Sign in</h1>
+  <form id="email-step">
+    <label for="input-email">Email</label>
+    <input id="input-email" type="email" autocomplete="username" required>
+    <button type="submit">Next</button>
+  </form>
+  <form id="password-step" hidden>
+    <label for="input-password">Password</label>
+    <input id="input-password" type="password" autocomplete="current-password" required>
+    <button type="submit">Log in</button>
+  </form>
+  <p id="message" role="alert"></p>
+</main>
+<script>
+  document.getElementById("email-step").addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!document.getElementById("input-email").value.includes("@")) {
+      document.getElementById("message").textContent = "Enter an email address.";
+      return;
+    }
+    document.getElementById("email-step").hidden = true;
+    document.getElementById("password-step").hidden = false;
+    document.getElementById("input-password").focus();
+  });
+  document.getElementById("password-step").addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!document.getElementById("input-password").value) {
+      document.getElementById("message").textContent = "Enter your password.";
+      return;
+    }
+    document.cookie = "practice_session=interviewer; path=/; SameSite=Lax";
+    location.href = "dashboard.html";
+  });
+</script>
+</body>
+</html>

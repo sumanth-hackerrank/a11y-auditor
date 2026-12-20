@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Join the interview (practice)</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;margin:2rem}[hidden]{display:none}label{display:block;margin:.5rem 0 .25rem}</style>
+</head>
+<body>
+<!-- A stand-in for the candidate's interview link: a name, an email, and a submit button, with no ids that
+     the auditor relies on, so it has to find the fields by their name and type. -->
+<main>
+  <form id="join" hidden>
+    <h1>Join the interview</h1>
+    <label for="full-name">Full name</label>
+    <input id="full-name" name="name" type="text" autocomplete="name" required>
+    <label for="mail">Email</label>
+    <input id="mail" name="email" type="email" autocomplete="email" required>
+    <button type="submit">Join interview</button>
+  </form>
+  <section id="room" hidden aria-labelledby="room-heading">
+    <h1 id="room-heading">Interview room</h1>
+    <button id="raise-hand" type="button" aria-pressed="false">Raise hand</button>
+    <p id="room-status" role="status"></p>
+  </section>
+</main>
+<script>
+  const joined = localStorage.getItem("practice_candidate") === "joined";
+  const show = () => { document.getElementById("join").hidden = true; document.getElementById("room").hidden = false; };
+  if (joined) show(); else document.getElementById("join").hidden = false;
+  document.getElementById("join").addEventListener("submit", (event) => {
+    event.preventDefault();
+    localStorage.setItem("practice_candidate", "joined");
+    show();
+  });
+  const hand = document.getElementById("raise-hand");
+  hand.addEventListener("click", () => {
+    const raised = hand.getAttribute("aria-pressed") !== "true";
+    hand.setAttribute("aria-pressed", String(raised));
+    setTimeout(() => { document.getElementById("room-status").textContent = raised ? "You raised your hand" : "You lowered your hand"; }, 200);
+  });
+</script>
+</body>
+</html>

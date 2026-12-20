@@ -64,6 +64,20 @@ npm run audit -- --url https://staging.example.com/ --case cases/your-journey.js
 
 Only audit sites you own or have permission to test. [Writing a journey](docs/02-authoring.md) explains the case file.
 
+### Signed-in pages: interviewer and candidate
+
+Set `BASE_URL` to the site, and every `--url` can be a path from it. For HackerRank's two roles, put the test accounts in environment variables (your shell, a git-ignored `.env`, or Actions secrets) and add `--sign-in`:
+
+```sh
+export BASE_URL=https://www.hackerrank.com
+export HR_INTERVIEWER_EMAIL=... HR_INTERVIEWER_PASSWORD=...   # email page, then password page
+export HR_CANDIDATE_NAME=... HR_CANDIDATE_EMAIL=...           # name and email on the interview link
+npm run sign-in -- --role interviewer                          # saves .auth/interviewer.json, reused while it works
+npm run discover -- --url /your/interviewer/page --role interviewer --sign-in --landing-ready '[data-test-id=interviewer-home]'
+```
+
+Replace the page path and the `--landing-ready` selector with ones from your site. A journey can also switch between the two roles, one window each, with the interview link passed from the interviewer to the candidate. [Use separate role sessions](docs/04-roles-and-auth.md) has every setting, the journey format, and what to do for two-step codes or single sign-on.
+
 ## What a report shows
 
 Every audit writes three files next to each other in `results/`:
@@ -316,7 +330,7 @@ Open either file in a browser and move with the arrow keys or the Previous and N
 1. [Install and configure the screen readers](docs/01-setup.md)
 2. [Author a journey with or without AI](docs/02-authoring.md)
 3. [Run the audit on a fixture or staging site](docs/03-running-audits.md)
-4. [Use separate authenticated role sessions](docs/04-roles-and-auth.md)
+4. [Sign in as interviewer or candidate, and switch roles in one journey](docs/04-roles-and-auth.md)
 5. [Read and export HTML, Excel, and JSON reports](docs/05-reports-and-exports.md)
 6. [Run in CI and troubleshoot](docs/06-ci-and-troubleshooting.md)
 7. [Discover additional violations on a site](docs/07-discovery.md)

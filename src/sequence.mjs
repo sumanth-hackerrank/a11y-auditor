@@ -100,7 +100,7 @@ export function sequenceFindings(steps) {
     const previous = runs.at(-1);
     // A run is unbroken Tab presses (or Shift+Tab presses) on one page: any other key in between ends it.
     const fits = previous && tabbing && previous.key === step.key && previous.steps.at(-1) === steps[index - 1]
-      && segmentKey(previous.steps.at(-1).context) === segmentKey(step.context);
+      && segmentKey(previous.steps.at(-1).context) === segmentKey(step.context) && previous.steps.at(-1).role === step.role;
     if (fits) previous.steps.push(step);
     else if (tabbing && step.context?.focused) runs.push({ key: step.key, steps: [step] });
   });
@@ -111,7 +111,7 @@ export function sequenceFindings(steps) {
     // Pressing Enter or Space can move where the next Tab starts (a skip link, Back to top), so only a
     // Tab, Shift+Tab, or arrow key step counts as the place focus started from.
     const trusted = before && /^(?:Shift\+)?Tab$|^Arrow/.test(before.key);
-    if (trusted && before.context?.focused && segmentKey(before.context) === segmentKey(run.steps[0].context)) run.steps.unshift(before);
+    if (trusted && before.role === run.steps[0].role && before.context?.focused && segmentKey(before.context) === segmentKey(run.steps[0].context)) run.steps.unshift(before);
     const ordered = run.key === "Shift+Tab" ? [...run.steps].reverse() : run.steps;
     const items = ordered.filter((step) => step.context?.focused && !step.context.hidden).map((step) => ({
       text: label(step.context) || "x", phrase: label(step.context), box: step.context.box, pinned: step.context.pinned, rtl: step.context.rtl, step,

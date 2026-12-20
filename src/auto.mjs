@@ -7,7 +7,8 @@ import { findPages } from "./crawl.mjs";
 import { exploreOptions, judgmentModels, pageSite, requireTestSite, scanState } from "./discover.mjs";
 import { addSiteFindings, siteFindings } from "./site-checks.mjs";
 import { redactEvidence } from "./evidence.mjs";
-import { readJson, supportedUrl, writeJson } from "./files.mjs";
+import { readJson, targetUrl, writeJson } from "./files.mjs";
+import { sessionForRole } from "./sign-in.mjs";
 import { readThrough } from "./reading-order.mjs";
 import { writeHtmlReport } from "./reporting.mjs";
 import { writeViolations } from "./violations.mjs";
@@ -92,7 +93,7 @@ async function main() {
     url: { type: "string" }, output: { type: "string", default: "results/auto" }, approve: { type: "boolean" },
     "max-pages": { type: "string", default: "20" }, "per-section": { type: "string", default: "3" },
     "look-only": { type: "boolean" }, "submit-empty-forms": { type: "boolean" }, voiceover: { type: "boolean" }, nvda: { type: "boolean" }, items: { type: "string", default: "200" },
-    role: { type: "string" }, "storage-state": { type: "string" }, "landing-ready": { type: "string" }, "test-site": { type: "string" },
+    role: { type: "string" }, "storage-state": { type: "string" }, "sign-in": { type: "boolean" }, "landing-ready": { type: "string" }, "test-site": { type: "string" },
     "private-evidence": { type: "boolean" }, "masked-evidence": { type: "boolean" }, "keep-cookies": { type: "boolean" }, "deny-permissions": { type: "boolean" },
     waivers: { type: "string" },
     explore: { type: "string" }, "explore-seed": { type: "string" }, "aria-baselines": { type: "string" }, "update-aria-baselines": { type: "boolean" }, "ai-judgment": { type: "boolean" },
@@ -109,15 +110,18 @@ async function main() {
     console.log(`Approved the behavior of ${Object.keys(observed.pages).length} pages recorded on ${observed.at}. Later runs report what differs.`);
     return;
   }
-  if (!values.url) throw new Error("Pass --url, or --approve to accept the behavior that was last recorded.");
+  if (!values.url && process.env.BASE_URL) values.url = process.env.BASE_URL;
+  if (!values.url) throw new Error("Pass --url (or set BASE_URL), or --approve to accept the behavior that was last recorded.");
   if (values.voiceover && process.platform !== "darwin") throw new Error("--voiceover needs a Mac.");
   if (values.nvda && process.platform !== "win32") throw new Error("--nvda needs Windows with NVDA installed.");
   const listen = values.voiceover || values.nvda;
   const readerName = values.nvda ? "NVDA" : "VoiceOver";
-  const url = supportedUrl(values.url);
+  const url = targetUrl(values.url);
   const [limit, perSection, items] = [wholeNumber(values, "max-pages", 200), wholeNumber(values, "per-section", 50), wholeNumber(values, "items", 2000)];
+  if (values["sign-in"] && values["storage-state"]) throw new Error("Use --sign-in or --storage-state, not both.");
+  if (values["sign-in"]) values["storage-state"] = await sessionForRole(values.role, { url: url.href });
   const session = values["storage-state"];
-  if (session && (!values["landing-ready"] || !values.role)) throw new Error("--storage-state needs --role and a --landing-ready selector that exists only when signed in.");
+  if (session && (!values["landing-ready"] || !values.role)) throw new Error("--storage-state and --sign-in need --role and a --landing-ready selector that exists only when signed in.");
   const interact = !values["look-only"];
   if (interact) requireTestSite(session, values["test-site"], url.href);
   const restricted = Boolean(values["private-evidence"] || (session && !values["masked-evidence"]));

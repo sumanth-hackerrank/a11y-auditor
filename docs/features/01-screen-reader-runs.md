@@ -142,3 +142,32 @@ The free AI judge (Ollama `qwen2.5:7b`) agreed on 94% of the 279 VoiceOver asser
 - Learn the quiet time per reader and runner from earlier runs (for example the 95th percentile gap between phrases) instead of a fixed default.
 - Use Guidepup's speech events where available so silence is observed, not inferred from sampling.
 - Report how much time the early stops saved per run, to keep an eye on the trade-off.
+
+## 5. Signed-in roles and journeys that switch roles
+
+**What it does.** Signs HackerRank's two roles in from environment variables (the interviewer with an email page and a password page, the candidate with a name and an email), saves and reuses the interviewer's session, resolves every address from `BASE_URL`, and runs journeys that switch between the roles, one browser window each.
+
+**How it is implemented**
+
+- `targetUrl()` and `baseUrl()` in `src/files.mjs` turn a path into a full address from `BASE_URL`: a path starting with `/` from the site root, any other from `BASE_URL` as if it ended with `/`. `audit`, `discover`, `auto`, and `reading-order` use it for `--url`, and the last three fall back to `BASE_URL` with no `--url`.
+- `src/sign-in.mjs`: `signInSettings()` reads the environment (`HR_INTERVIEWER_EMAIL`, `HR_INTERVIEWER_PASSWORD`, `HR_CANDIDATE_NAME`, `HR_CANDIDATE_EMAIL`, `CANDIDATE_URL`, and optional selector overrides). `interviewerSignIn()` fills `#input-email`, presses the form's submit button, waits for `#input-password`, fills it, submits, and waits for the password field to go (or for `HR_INTERVIEWER_READY`). `interviewerSession()` first opens the sign-in page with the saved `.auth/interviewer.json`; if no email or password field shows, it reuses it, otherwise it signs in again in a fresh context and writes the session with mode 0600. `candidateEntry()` finds the email field by type, `autocomplete`, `name`, `id`, or label, and the name field the same way, fills both, and submits. A missing variable is named in the error; values are never printed.
+- `--sign-in` with `--role interviewer` or `candidate` calls `sessionForRole()` before the run and uses the saved session as `--storage-state`; on `audit` a candidate is entered in the audit's own window instead. A suite case takes `"signIn": true`. `npm run sign-in` does it on its own.
+- **Journeys with roles.** `planSchema` in `src/checkpoints.mjs` accepts `roles` (`url`, `ready`, `signIn`), a `role` on every step, and `capture` steps, and checks that every step names a known role and that a role's `{name}` is captured before its first step. `runRoles()` in `src/audit.mjs` and `roleWindows()` in `src/roles.mjs` open each role's window on its first step (signing it in first), bring the step's window to the front with `page.bringToFront()` and point the virtual reader at it, keep each role's last focus target apart, and record `role` on every step and check. `readCapture()` reads `href` or `src` as a full address, `value`, `text`, or another attribute.
+- Signed-in runs and journeys with roles keep restricted evidence: no screenshots, focus map, baseline, or video.
+- **Tested** by `test/roles.test.mjs` (addresses, captured values, schema rules) and `test/verify-roles.mjs` on `fixtures/hackerrank-practice` (a two-step sign-in page, an interviewer dashboard with a candidate link, and a candidate page with name and email): session saved without the password and reused, a missing secret named, the two-role journey run browser only, with the virtual reader, and with VoiceOver and NVDA in `verify:native`, no fake credential in any report or session file, and a `discover --sign-in` scan from a path.
+
+**What it uses.** Playwright browser contexts and `storageState`, Node's environment.
+
+**Limitations**
+
+- The defaults (`/work/login`, `#input-email`, `#input-password`, `button[type=submit]`) come from the description of the real pages and have only been run against the practice pages; check them on the first real run.
+- No two-step codes, single sign-on, or CAPTCHA: use `npm run auth` for those.
+- The session check opens the sign-in page; a site that shows the form even to a signed-in user makes the auditor sign in on every run unless `HR_INTERVIEWER_READY` is set.
+- Journey steps press keys and never type, so typing beyond the sign-in has to happen before the journey.
+- Bringing a window to the front relies on the browser; on a busy desktop the operating system can keep another window in front, which the speech probe would show as missing speech.
+
+**Possible improvements**
+
+- A `type` step that types non-secret text from the case file or the environment.
+- A saved candidate session reused across runs, like the interviewer's.
+

@@ -25,6 +25,7 @@ Use [the checked-in plan](../cases/candidates.json) directly or save a new JSON 
 - `keyboard` asserts a visible result, `visibleFocus` an explicit outline contract, `noTrap` an exit from a known container, and `error` a visible message linked to its field.
 - `virtual` supports Guidepup navigation commands for headings, landmarks, and adjacent reading items. The AppleScript driver reports these as blocked.
 - Top-level `required` defines the checkpoint IDs that must pass. The default covers Focus Order, Name, Role, Value, and Status Messages. Report coverage always states the scope.
+- Optional top-level `roles` lists one browser window per role, such as an interviewer and a candidate, each with its `url`, an optional `ready` selector, and an optional `signIn`. Every step then names its `role`, and a `capture` step can read a value, such as an interview link, for a later role's `url` as `{name}`. See [one journey, two roles](04-roles-and-auth.md#one-journey-two-roles).
 - Optional top-level `tags` flow into Excel. Optional `impact` maps a checkpoint ID to Critical, Serious, Moderate, or Minor.
 
 Use a clean page state and assert only behavior your QA case defines. To test both supported screen readers, avoid assertions about exact punctuation and complete sentence order.

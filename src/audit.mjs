@@ -4,7 +4,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { chromium, firefox, webkit } from "playwright";
 import { auditResult, checkpoints, containsPhrase, defaultCoverage, matchesControlSpeech, planSchema, summarize } from "./checkpoints.mjs";
-import { readJson, supportedUrl, writeJson } from "./files.mjs";
+import { readJson, supportedUrl, targetUrl, writeJson } from "./files.mjs";
+import { roleWindows } from "./roles.mjs";
+import { candidateEntry, sessionForRole, signInSettings } from "./sign-in.mjs";
 import { createReader } from "./screen-readers.mjs";
 import { virtualReader } from "./virtual-reader.mjs";
 import { writeHtmlReport } from "./reporting.mjs";
@@ -404,6 +406,44 @@ async function recordStep(page, reader, step, index, report, reportPath, timing,
   }
 }
 
+// A journey with roles: each step runs in its role's window, brought to the front first, and each role keeps
+// where its own focus was. A capture step reads a value for a later role's address and is not a checked step.
+async function runRoles(windows, browser, reader, plan, report, reportPath, timing) {
+  const journey = { focus: null, stop: false, readerSuspect: false, video: null };
+  const focusByRole = {};
+  let active = null;
+  report.captures = [];
+  for (const [index, step] of plan.steps.entries()) {
+    if (journey.stop) break;
+    const window = await windows.get(step.role);
+    if (step.capture) {
+      await windows.capture(window, step);
+      report.captures.push({ step: index + 1, role: step.role, name: step.capture.name });
+      continue;
+    }
+    if (await windows.front(window)) await reader?.focusPage?.(window.page);
+    if (active !== step.role) {
+      if (active) focusByRole[active] = journey.focus;
+      journey.focus = focusByRole[step.role] ?? null;
+      active = step.role;
+    }
+    await recordStep(window.page, reader, step, index, report, reportPath, timing, journey, null);
+    report.navigation.at(-1).role = step.role;
+    for (const check of report.checks.filter((check) => check.step === index + 1)) check.role = step.role;
+    const uncertain = report.checks.some((check) => check.step === index + 1 && check.result === "inconclusive");
+    if (reader && (uncertain || journey.readerSuspect)) {
+      try {
+        await verifyCapture(browser, reader, timing);
+        await window.page.bringToFront();
+        journey.readerSuspect = false;
+      } catch (error) {
+        report.errors.push(`Reader recheck failed at step ${index + 1}: ${errorMessage(error)}`);
+        journey.stop = true;
+      }
+    }
+  }
+}
+
 export function createAuditSession({ browserOnly = false, macDriver = "applescript", browserName = "chromium", readerKind = "native" } = {}) {
   let browser;
   let reader;
@@ -433,7 +473,13 @@ export function createAuditSession({ browserOnly = false, macDriver = "applescri
 
 export async function runAudit(values, sharedSession) {
   const plan = planSchema.parse(await readJson(values.case ?? defaultCase));
-  const url = values.url ? supportedUrl(values.url) : new URL(fixture);
+  if (plan.roles && values.url) throw new Error("A journey with roles opens each role's own page from its roles list; leave out --url.");
+  if (plan.roles && values["sign-in"]) throw new Error("A journey with roles signs each role in from its roles list; leave out --sign-in.");
+  if (values["sign-in"] && !["interviewer", "candidate"].includes(values.role)) throw new Error("--sign-in needs --role interviewer or --role candidate.");
+  if (values["sign-in"] && values["storage-state"]) throw new Error("Use --sign-in or --storage-state, not both.");
+  const url = values.url ? targetUrl(values.url) : new URL(fixture);
+  // The interviewer signs in before the run, and the run then uses that saved session.
+  if (values["sign-in"] && values.role === "interviewer") values = { ...values, "storage-state": await sessionForRole("interviewer") };
   const macDriver = values["mac-driver"] ?? "applescript";
   const browserName = values.browser ?? "chromium";
   const timing = readTiming(values);
@@ -464,7 +510,8 @@ export async function runAudit(values, sharedSession) {
     schemaVersion: 2,
     runId: randomUUID(),
     required: plan.required ?? defaultCoverage,
-    evidenceMode: values["private-evidence"] || values["storage-state"] ? "restricted" : "masked",
+    // Signed-in pages, and pages a role signed into, can show personal data, so their evidence is restricted.
+    evidenceMode: values["private-evidence"] || values["storage-state"] || values["sign-in"] || plan.roles ? "restricted" : "masked",
     timing,
     draft: Boolean(plan.draft),
     startedAt: new Date().toISOString(),
@@ -472,7 +519,7 @@ export async function runAudit(values, sharedSession) {
     role: values.role ?? "demo",
     tags: plan.tags ?? [],
     impact: plan.impact ?? {},
-    target: values.url ? url.origin + url.pathname : "bundled fixture",
+    target: plan.roles ? `roles: ${Object.keys(plan.roles).join(", ")}` : values.url ? url.origin + url.pathname : "bundled fixture",
     shareUrl: values["share-url"] ? supportedUrl(values["share-url"]).href : undefined,
     artifactBaseUrl: artifactBase?.href,
     screenReader: readerName ?? null,
@@ -489,6 +536,7 @@ export async function runAudit(values, sharedSession) {
   let map;
   let reader;
   let video = null;
+  let windows = null;
   try {
     let browser;
     ({ browser, reader } = await session.open());
@@ -498,33 +546,40 @@ export async function runAudit(values, sharedSession) {
       await verifyCapture(browser, reader, timing);
     }
     report.browser = `${browserName} ${browser.version()}`;
-    context = await browser.newContext({ locale: "en-US", storageState: values["storage-state"] });
-    if (values.url && !values["deny-permissions"]) await grantPermissions(context, url.href);
-    const page = await context.newPage();
-    const response = await page.goto(url.href, { waitUntil: "domcontentloaded", timeout: timing.readyMs });
-    if (response && response.status() >= 400) throw new Error(`Target returned HTTP ${response.status()}.`);
-    const notice = values.url && !values["keep-cookies"] ? await passCookieNotice(page) : null;
-    if (notice) report.review = [bannerNote(notice)];
-    if (values.ready) await page.locator(values.ready).waitFor({ state: "visible", timeout: timing.readyMs });
-    map = focusMapRecorder(page, { enabled: report.evidenceMode !== "restricted" && !values["no-focus-map"], log: (message) => report.errors.push(message) });
-    await map.start();
-    // No video when evidence is private: a video shows everything the page showed.
-    if (videoConfig.mode !== "off" && report.evidenceMode === "restricted") report.review = [...report.review ?? [], { id: "video-off", help: "No video was recorded, because evidence from signed-in or private pages is kept out of the report.", count: 1 }];
-    else video = await startVideo(page, videoConfig, { file: `${reportPath.replace(/\.json$/i, "")}-video.webm`, redact: values["redact-screenshots"], realReader: Boolean(reader), log: (message) => report.errors.push(message) });
-    await page.bringToFront();
-    const journey = { focus: null, stop: false, readerSuspect: false, video };
-    for (const [index, step] of plan.steps.entries()) {
-      if (journey.stop) break;
-      await recordStep(page, reader, step, index, report, reportPath, timing, journey, map);
-      const uncertain = report.checks.some((check) => check.step === index + 1 && check.result === "inconclusive");
-      if (reader && (uncertain || journey.readerSuspect)) {
-        try {
-          await verifyCapture(browser, reader, timing);
-          await page.bringToFront();
-          journey.readerSuspect = false;
-        } catch (error) {
-          report.errors.push(`Reader recheck failed at step ${index + 1}: ${errorMessage(error)}`);
-          journey.stop = true;
+    if (plan.roles) {
+      windows = roleWindows(browser, plan, { timing, report, values, log: (message) => console.log(message) });
+      if (videoConfig.mode !== "off") report.review = [...report.review ?? [], { id: "video-off", help: "No video was recorded, because a journey with signed-in roles keeps its evidence private.", count: 1 }];
+      await runRoles(windows, browser, reader, plan, report, reportPath, timing);
+    } else {
+      context = await browser.newContext({ locale: "en-US", storageState: values["storage-state"] });
+      if (values.url && !values["deny-permissions"]) await grantPermissions(context, url.href);
+      const page = await context.newPage();
+      const response = await page.goto(url.href, { waitUntil: "domcontentloaded", timeout: timing.readyMs });
+      if (response && response.status() >= 400) throw new Error(`Target returned HTTP ${response.status()}.`);
+      const notice = values.url && !values["keep-cookies"] ? await passCookieNotice(page) : null;
+      if (notice) report.review = [bannerNote(notice)];
+      if (values["sign-in"] && values.role === "candidate") await candidateEntry(page, signInSettings(), { timeout: Math.max(timing.readyMs, 30_000) });
+      if (values.ready) await page.locator(values.ready).waitFor({ state: "visible", timeout: timing.readyMs });
+      map = focusMapRecorder(page, { enabled: report.evidenceMode !== "restricted" && !values["no-focus-map"], log: (message) => report.errors.push(message) });
+      await map.start();
+      // No video when evidence is private: a video shows everything the page showed.
+      if (videoConfig.mode !== "off" && report.evidenceMode === "restricted") report.review = [...report.review ?? [], { id: "video-off", help: "No video was recorded, because evidence from signed-in or private pages is kept out of the report.", count: 1 }];
+      else video = await startVideo(page, videoConfig, { file: `${reportPath.replace(/\.json$/i, "")}-video.webm`, redact: values["redact-screenshots"], realReader: Boolean(reader), log: (message) => report.errors.push(message) });
+      await page.bringToFront();
+      const journey = { focus: null, stop: false, readerSuspect: false, video };
+      for (const [index, step] of plan.steps.entries()) {
+        if (journey.stop) break;
+        await recordStep(page, reader, step, index, report, reportPath, timing, journey, map);
+        const uncertain = report.checks.some((check) => check.step === index + 1 && check.result === "inconclusive");
+        if (reader && (uncertain || journey.readerSuspect)) {
+          try {
+            await verifyCapture(browser, reader, timing);
+            await page.bringToFront();
+            journey.readerSuspect = false;
+          } catch (error) {
+            report.errors.push(`Reader recheck failed at step ${index + 1}: ${errorMessage(error)}`);
+            journey.stop = true;
+          }
         }
       }
     }
@@ -532,6 +587,7 @@ export async function runAudit(values, sharedSession) {
     report.errors.push(errorMessage(error));
   } finally {
     await video?.stop();
+    await windows?.close();
     await context?.close().catch((error) => report.errors.push(errorMessage(error)));
     if (!sharedSession) await session.close().catch((error) => report.errors.push(errorMessage(error)));
   }
@@ -608,7 +664,7 @@ if (import.meta.main) {
   try {
     const { values } = parseArgs({ options: Object.fromEntries([
       ...["case", "url", "role", "ready", "storage-state", "mac-driver", "fault", "report", "html", "xlsx", "share-url", "artifact-base-url", "browser", "focus-ms", "settle-ms", "speech-ms", "status-ms", "ready-ms", "quiet-ms", "vision-batch", "baseline", "reader", "waivers", "video", "video-size"].map((key) => [key, { type: "string" }]),
-      ...["browser-only", "private-evidence", "allow-draft", "keep-cookies", "deny-permissions", "vision", "no-focus-map", "update-baseline", "redact-screenshots"].map((key) => [key, { type: "boolean" }]),
+      ...["browser-only", "sign-in", "private-evidence", "allow-draft", "keep-cookies", "deny-permissions", "vision", "no-focus-map", "update-baseline", "redact-screenshots"].map((key) => [key, { type: "boolean" }]),
     ]) });
     process.exitCode = (await runAudit(values)).code;
   } catch (error) {
