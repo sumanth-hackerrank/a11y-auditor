@@ -4,7 +4,11 @@
 // BASE_URL, and that no credential reaches a report or a session file.
 // Browser only by default; --virtual adds the simulated reader; --native uses VoiceOver or NVDA.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+
+// The fixture server runs in this process, so the scan has to run without blocking it.
+const runFile = promisify(execFile);
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -82,7 +86,8 @@ try {
   // 4. A page scan with --sign-in and a path from BASE_URL, run as the command line does.
   if (!native) {
     const scan = join(folder, "dashboard.json");
-    const run = spawnSync(process.execPath, ["src/discover.mjs", "--url", "dashboard.html", "--role", "interviewer", "--sign-in", "--landing-ready", "#start-interview", "--report", scan], { env: process.env, encoding: "utf8" });
+    const run = await runFile(process.execPath, ["src/discover.mjs", "--url", "dashboard.html", "--role", "interviewer", "--sign-in", "--landing-ready", "#start-interview", "--report", scan], { env: process.env, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 })
+      .then(({ stdout, stderr }) => ({ status: 0, stdout, stderr }), (error) => ({ status: error.code, stdout: error.stdout ?? "", stderr: error.stderr ?? String(error) }));
     assert.ok([0, 1].includes(run.status), `the scan finished: ${run.stderr}`);
     const evidence = await readFile(scan, "utf8");
     assert.deepEqual(leaks(evidence + run.stdout + run.stderr), [], "the scan and its output hold no credential");
