@@ -656,7 +656,9 @@ export async function probeInteractions(browser, { url, ready, submitForms, reco
           // How long the message stays. People who read slowly, or use a magnifier, need time to find it.
           const seconds = await shown.evaluate(async (found, limit) => {
             const start = found.seenAt;
-            const gone = () => !found.message.isConnected || !found.message.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+            // A live region usually stays in the page and is only emptied, so the message is gone once its text is.
+            const gone = () => !found.message.isConnected || !found.message.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+              || !found.message.innerText.replace(/\s+/g, " ").includes(found.text.slice(0, 40));
             while (performance.now() - start < limit * 1000) {
               if (gone()) return (performance.now() - start) / 1000;
               await new Promise((resolve) => setTimeout(resolve, 100));

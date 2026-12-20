@@ -1,0 +1,3 @@
+- main:
+  - heading "Test settings" [level=1]
+  - paragraph: "Time limit: 60 minutes"

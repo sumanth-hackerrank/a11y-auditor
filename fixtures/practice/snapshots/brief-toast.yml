@@ -1,0 +1,5 @@
+- main:
+  - heading "Saved searches" [level=1]
+  - paragraph:
+    - button "Copy link to this search"
+  - status
