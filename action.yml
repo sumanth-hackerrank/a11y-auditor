@@ -1,0 +1,179 @@
+name: Deque accessibility auditor
+description: Audit web pages with VoiceOver on macOS, NVDA on Windows, a virtual screen reader, or browser-only checks, and upload the report.
+author: sumanthtps
+branding:
+  icon: check-circle
+  color: blue
+
+inputs:
+  command:
+    description: "What to run: discover (scan one page), audit (one test case), suite (a suite file), auto (crawl a site), reading-order (read a page with the screen reader), or selftest (the practice site)."
+    default: discover
+  url:
+    description: The page to audit, an http or https address. Needed for discover, auto, and reading-order; optional for audit.
+    default: ""
+  case:
+    description: Path to a test case JSON in your repository, for the audit command.
+    default: ""
+  config:
+    description: Path to a suite JSON in your repository, for the suite command.
+    default: ""
+  reader:
+    description: "Who listens: browser-only (any runner), virtual (a simulated reader, any runner), or native (VoiceOver on macOS runners, NVDA on Windows runners). audit and suite use it; auto listens with the screen reader only when it is native; reading-order always needs the native reader."
+    default: browser-only
+  output:
+    description: Folder for the reports, relative to the workspace.
+    default: a11y-results
+  video:
+    description: "Video of each run: off, failures, or all."
+    default: failures
+  args:
+    description: More options for the command, separated by spaces or new lines, as in the guides (for example --max-tabs 60 --explore 100). Quotes are not supported, and the options that choose where reports go are set by the output input instead.
+    default: ""
+  fail-on-findings:
+    description: "true fails the step when the run finds failures; false only reports them. A run that cannot finish always fails the step."
+    default: "true"
+  upload:
+    description: Upload the output folder as a workflow artifact.
+    default: "true"
+  artifact-name:
+    description: Name of the uploaded artifact. Use a different name in each job of a matrix.
+    default: a11y-report
+  node-version:
+    description: Node.js version for the auditor (24 or later).
+    default: "24"
+
+outputs:
+  result:
+    description: "pass, fail (findings), or error (the run could not finish)."
+    value: ${{ steps.run.outputs.result }}
+  exit-code:
+    description: The command's exit code (0 pass, 1 findings, 2 could not finish).
+    value: ${{ steps.run.outputs.exit-code }}
+  report:
+    description: Path of the HTML report.
+    value: ${{ steps.run.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: Install the auditor
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npm ci --no-audit --no-fund
+
+    - name: Install the browser
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        if [ "$RUNNER_OS" = "Linux" ]; then npx playwright install --with-deps chromium; else npx playwright install chromium; fi
+
+    - name: Set up the screen reader
+      if: (runner.os == 'macOS' || runner.os == 'Windows') && (inputs.reader == 'native' || inputs.command == 'reading-order')
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      # The macOS runners sometimes refuse the first setup; a retry usually works.
+      run: for try in 1 2 3; do npx guidepup setup --ci && exit 0; echo "guidepup setup failed (try $try), retrying"; sleep 20; done; exit 1
+
+    - name: Install NVDA
+      if: runner.os == 'Windows' && (inputs.reader == 'native' || inputs.command == 'reading-order')
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npx guidepup install nvda
+
+    - name: Run the auditor
+      id: run
+      shell: bash
+      env:
+        AUDITOR: ${{ github.action_path }}/src/cli.mjs
+        COMMAND: ${{ inputs.command }}
+        PAGE_URL: ${{ inputs.url }}
+        CASE_FILE: ${{ inputs.case }}
+        SUITE_FILE: ${{ inputs.config }}
+        READER: ${{ inputs.reader }}
+        OUTPUT: ${{ inputs.output }}
+        EXTRA_ARGS: ${{ inputs.args }}
+        FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
+        A11Y_VIDEO: ${{ inputs.video }}
+      run: |
+        # Every way out sets the outputs, so a later step can read them.
+        stop() {
+          echo "::error::$1"
+          { echo "result=error"; echo "exit-code=2"; echo "report="; } >> "$GITHUB_OUTPUT"
+          exit 2
+        }
+        mkdir -p "$OUTPUT"
+        args=()
+        reader_args=()
+        case "$READER" in
+          browser-only) reader_args=(--browser-only) ;;
+          virtual) reader_args=(--reader virtual) ;;
+          native) ;;
+          *) stop "reader must be browser-only, virtual, or native." ;;
+        esac
+        need() { if [ -z "$2" ]; then stop "The $COMMAND command needs the $1 input."; fi; }
+        case "$COMMAND" in
+          discover)
+            need url "$PAGE_URL"
+            args=(--url "$PAGE_URL" --report "$OUTPUT/discovery.json"); report="$OUTPUT/discovery.html" ;;
+          audit)
+            need case "$CASE_FILE"
+            args=(--case "$CASE_FILE" --report "$OUTPUT/audit.json" --html "$OUTPUT/audit.html" --xlsx "$OUTPUT/audit.xlsx" --video "$A11Y_VIDEO" ${reader_args[@]+"${reader_args[@]}"})
+            if [ -n "$PAGE_URL" ]; then args+=(--url "$PAGE_URL"); fi
+            report="$OUTPUT/audit.html" ;;
+          suite)
+            need config "$SUITE_FILE"
+            args=(--config "$SUITE_FILE" --output "$OUTPUT" --video "$A11Y_VIDEO" ${reader_args[@]+"${reader_args[@]}"}); report="$OUTPUT/index.html" ;;
+          auto)
+            need url "$PAGE_URL"
+            args=(--url "$PAGE_URL" --output "$OUTPUT")
+            if [ "$READER" = "native" ] && [ "$RUNNER_OS" = "macOS" ]; then args+=(--voiceover); fi
+            if [ "$READER" = "native" ] && [ "$RUNNER_OS" = "Windows" ]; then args+=(--nvda); fi
+            report="$OUTPUT/index.html" ;;
+          reading-order)
+            need url "$PAGE_URL"
+            args=(--url "$PAGE_URL" --report "$OUTPUT/reading-order.json"); report="$OUTPUT/reading-order.html" ;;
+          selftest)
+            args=(--output "$OUTPUT"); report="$OUTPUT/summary.md" ;;
+          *)
+            stop "command must be discover, audit, suite, auto, reading-order, or selftest." ;;
+        esac
+        # Split on spaces and new lines, with wildcards off so a * stays a *.
+        set -f
+        extra=($EXTRA_ARGS)
+        set +f
+        for option in ${extra[@]+"${extra[@]}"}; do
+          case "$option" in
+            --report|--report=*|--output|--output=*|--html|--html=*|--xlsx|--xlsx=*) stop "Set where reports go with the output input, not with $option in args." ;;
+          esac
+        done
+        set +e
+        node "$AUDITOR" "$COMMAND" "${args[@]}" ${extra[@]+"${extra[@]}"}
+        code=$?
+        set -e
+        case "$code" in 0) result=pass ;; 1) result=fail ;; *) result=error ;; esac
+        {
+          echo "result=$result"
+          echo "exit-code=$code"
+          echo "report=$report"
+        } >> "$GITHUB_OUTPUT"
+        {
+          echo "### Accessibility audit: $COMMAND"
+          echo ""
+          echo "Result: **$result** (exit code $code). The report is \`$report\` in the uploaded artifact."
+        } >> "$GITHUB_STEP_SUMMARY"
+        if [ "$code" -ge 2 ]; then exit "$code"; fi
+        if [ "$code" -eq 1 ] && [ "$FAIL_ON_FINDINGS" = "true" ]; then exit 1; fi
+        exit 0
+
+    - name: Upload the report
+      if: always() && inputs.upload == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ inputs.output }}
+        if-no-files-found: ignore
