@@ -70,6 +70,20 @@ export function virtualReader() {
       const stayed = marker && await target.evaluate(() => document.activeElement === window.__virtualFocusMark && document.activeElement !== document.body);
       if (stayed && !["Tab", "Shift+Tab"].includes(key)) {
         await target.evaluate(async () => {
+          // The reader reads a checkbox or radio button's state from its checked attribute, and rebuilds
+          // its tree only when the page mutates, but a key changes the checked property. Copy the property
+          // to the attribute (which no longer drives a control once it has been used) for the control and
+          // its radio group, and let a passing attribute on the body make the reader rebuild in any case.
+          const active = document.activeElement;
+          if (active?.matches?.("input[type=checkbox],input[type=radio]")) {
+            const group = active.type === "radio" && active.name
+              ? [...(active.form ?? document).querySelectorAll("input[type=radio]")].filter((radio) => radio.name === active.name)
+              : [active];
+            for (const control of group) control.toggleAttribute("checked", control.checked);
+          }
+          document.body.setAttribute("data-virtual-reader-refresh", "");
+          document.body.removeAttribute("data-virtual-reader-refresh");
+          await new Promise((resolve) => setTimeout(resolve, 0));
           const reader = window.__guidepupVirtual.virtual;
           await reader.previous();
           await reader.next();
