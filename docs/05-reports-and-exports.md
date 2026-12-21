@@ -8,7 +8,7 @@ Findings are grouped by Deque checkpoint, with the most serious first. Each rule
 
 Use **Download HTML** for a standalone copy with embedded screenshots and Excel export, **Download JSON** for structured evidence, **Download Excel and screenshots** to keep the workbook and its linked images together, **Download Excel** for the workbook alone, or **Print / Save as PDF**.
 
-Merge individual JSON reports with the CLI.
+Merge JSON reports with the CLI. Each file can hold one run or a list of runs, such as the report's **Download JSON**.
 
 ```sh
 npm run report -- --format html --output results/combined.html results/voiceover.json results/nvda.json
