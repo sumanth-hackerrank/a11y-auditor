@@ -61,6 +61,14 @@ test("compareRuns compares each journey with itself, and never calls an unfinish
   assert.equal(sentence(result), "1 new, 1 fixed, 1 still open across 2 journeys; 1 not compared because a run did not finish, 1 only in the baseline, 1 only in the current run.");
 });
 
+test("two runs with one name on one side are compared in order", () => {
+  const before = [run([finding("label", "#a")]), run([finding("label", "#b")])];
+  const after = [run([finding("label", "#a")]), run([])];
+  const result = compareRuns(before, after);
+  assert.equal(result.counts.compared, 2);
+  assert.deepEqual([result.counts.open, result.counts.fixed], [1, 1]);
+});
+
 test("loadRuns reads a run, a list of runs, a suite.json and a folder", async () => {
   const folder = await mkdtemp(join(tmpdir(), "a11y-compare-"));
   try {

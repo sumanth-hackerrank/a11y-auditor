@@ -130,7 +130,9 @@ export function hideSecrets(text, env = process.env) {
   let out = String(text ?? "");
   for (const name of secretNames) {
     const value = env[name];
-    if (value && value.length >= 3) out = out.split(value).join(`[${name}]`);
+    if (!value || value.length < 3) continue;
+    // Also the form the value takes inside a JSON string, where quotes and backslashes are escaped.
+    for (const form of new Set([value, JSON.stringify(value).slice(1, -1)])) out = out.split(form).join(`[${name}]`);
   }
   return out;
 }

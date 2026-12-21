@@ -121,6 +121,7 @@ test("hideSecrets replaces any credential value that reaches the output", () => 
   const env = { HR_INTERVIEWER_PASSWORD: "hunter2-secret", HR_CANDIDATE_EMAIL: "cand@example.com", HR_CANDIDATE_NAME: "ab" };
   assert.equal(hideSecrets("typed hunter2-secret then cand@example.com, ab", env), "typed [HR_INTERVIEWER_PASSWORD] then [HR_CANDIDATE_EMAIL], ab");
   assert.equal(hideSecrets("nothing here", {}), "nothing here");
+  assert.equal(hideSecrets(JSON.stringify({ log: 'pa"ss\\word' }), { HR_INTERVIEWER_PASSWORD: 'pa"ss\\word' }), '{"log":"[HR_INTERVIEWER_PASSWORD]"}');
 });
 
 test("insideFolder refuses paths that leave the allowed folders, links included", async () => {

@@ -62,9 +62,20 @@ export function compareJourney(before, after) {
   return { added, fixed, open };
 }
 
+// Two runs with one name on the same side (two states of one page, say) are told apart by their order.
+function byJourney(runs) {
+  const seen = new Map();
+  return new Map(runs.map((run) => {
+    const key = journeyOf(run);
+    const count = (seen.get(key) ?? 0) + 1;
+    seen.set(key, count);
+    return [count > 1 ? `${key}\u0000${count}` : key, run];
+  }));
+}
+
 export function compareRuns(baselineRuns, currentRuns) {
-  const before = new Map(baselineRuns.map((run) => [journeyOf(run), run]));
-  const after = new Map(currentRuns.map((run) => [journeyOf(run), run]));
+  const before = byJourney(baselineRuns);
+  const after = byJourney(currentRuns);
   const journeys = [];
   for (const [key, run] of after) {
     const old = before.get(key);
