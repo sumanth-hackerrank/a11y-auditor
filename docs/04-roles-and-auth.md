@@ -61,6 +61,10 @@ The sign-in runs in a browser window of its own that is never recorded. Errors n
 
 The automatic sign-in cannot answer a two-step code, a single sign-on page, or a CAPTCHA. For those, sign in by hand.
 
+### From an AI assistant
+
+The MCP server signs in the same way, from the same variables in the environment the assistant starts it with. `audit_page`, `run_test_case`, and `reading_order` take `role` (`interviewer` or `candidate`); `audit_page` and `reading_order` also need `landing_ready`, the selector that exists only when signed in. A case file with a `roles` list signs its roles in by itself. No tool takes a credential, and `sign_in_status` shows which variables are set without showing their values. How to pass the variables to Claude Code, Codex, and other assistants is in the [command line, MCP, and Action guide](12-cli-mcp-action.md#signed-in-pages-from-an-assistant).
+
 ## Sign in by hand
 
 Capture saved Playwright state once in a visible desktop session.

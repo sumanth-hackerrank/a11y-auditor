@@ -88,6 +88,10 @@ Every audit writes three files next to each other in `results/`:
 
 Each run opens with a summary: how many tested checkpoints passed, and the findings by result and severity. Most findings also carry a **suggested fix**: the element's own code as it is now, and the same code changed, with a Copy button. Where the fix can be tried, the auditor applies it to the page, runs the rule again, and marks it "Checked: the rule passes with this change" or "Checked: the rule still fails".
 
+Findings that a script cannot decide, such as whether alt text fits its image, whether a link makes sense in its sentence, whether captions match the speech, or whether a page title names the page, come with a **guided check**: a yes or no question beside the finding. The answers are saved in the report's JSON, so **Download JSON** keeps them and a report rebuilt from that file shows them. They are a person's judgment and never change the scripted result. See [guided checks](docs/05-reports-and-exports.md#guided-checks).
+
+To see what changed since an earlier run, compare the two: `npm run compare -- --baseline results/last-week --current results/today` lists the findings that are new, fixed, and still open, and writes the later run's report with a **New** badge on each new finding. `--fail-on-new` exits 1 only when a new finding is a failure. See [compare two runs](docs/05-reports-and-exports.md#compare-two-runs).
+
 To share a report outside your team, add `--redact-screenshots` to `audit`, `suite`, or `report`. Screenshots inside the HTML report and its download are then pixelated so that page text can't be read, and any report built later from that evidence, such as the merged CI report, stays pixelated. The PNG files saved next to the report are not changed, so share the HTML file on its own.
 
 A sample report from the bundled practice page is in [docs/sample-report](docs/sample-report/README.md). Run `npm run verify:browser` to make a fresh set, including a failing one (`results/browser-focus.html`).
@@ -316,7 +320,7 @@ claude mcp add a11y-auditor -- npx --yes github:sumanthtps/deque-a11y-auditor mc
     url: https://staging.example.com
 ```
 
-The MCP server offers seven tools: audit a page, run a test case with VoiceOver, NVDA, the virtual reader, or browser only, read a page start to end, list findings, explain a rule, list runs, and run the self-test. The Action runs on Linux, macOS (VoiceOver), and Windows (NVDA) and uploads the report. Inputs, outputs, assistant setup, and safety limits are in the [command line, MCP, and Action guide](docs/12-cli-mcp-action.md).
+The MCP server offers nine tools: audit a page, run a test case with VoiceOver, NVDA, the virtual reader, or browser only, read a page start to end, compare two runs, check the sign-in settings, list findings, explain a rule, list runs, and run the self-test. The three that open a page can sign in as the interviewer or the candidate, with credentials taken only from the server's environment variables. The Action runs on Linux, macOS (VoiceOver), and Windows (NVDA) and uploads the report. Inputs, outputs, assistant setup, and safety limits are in the [command line, MCP, and Action guide](docs/12-cli-mcp-action.md).
 
 ## Slide decks
 

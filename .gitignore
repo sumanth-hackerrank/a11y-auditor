@@ -15,4 +15,5 @@ test-results/
 docs/private/
 .cache/
 .mcp-test-*/
+.mcp-auth-*/
 *.tgz

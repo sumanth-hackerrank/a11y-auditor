@@ -15,6 +15,7 @@ export const commands = {
   "reading-order": { script: "reading-order.mjs", summary: "Read a page start to end with VoiceOver or NVDA and check the order." },
   selftest: { script: "selftest.mjs", summary: "Scan the practice site, where every page has a planted bug, and grade the result." },
   report: { script: "report.mjs", summary: "Rebuild the HTML report from saved JSON evidence." },
+  compare: { script: "compare.mjs", summary: "Compare two runs: findings that are new, fixed, and still open." },
   plan: { script: "plan.mjs", summary: "Draft a test case for a page." },
   auth: { script: "auth.mjs", summary: "Save a signed-in session for audits of signed-in pages." },
   "sign-in": { script: "sign-in.mjs", summary: "Sign the interviewer or candidate in from environment variables and save the session." },

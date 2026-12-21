@@ -3,7 +3,7 @@
 // Every audit runs in its own child process with the same scripts as the command line, so results match.
 // The verdicts still come from the scripted checks; the assistant only starts runs and reads results.
 import { spawn, spawnSync } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { mkdir, readFile, readdir } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
@@ -11,7 +11,9 @@ import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { supportedUrl } from "./files.mjs";
+import { targetUrl } from "./files.mjs";
+import { sentence, writeComparison } from "./compare.mjs";
+import { guidedQuestion, guidedSummary } from "./guided.mjs";
 import { checkpointForAxeRule, speechCheckpoints, speechRules } from "./speech-rules.mjs";
 import { version } from "./cli.mjs";
 
@@ -64,9 +66,9 @@ export function privateHost(hostname) {
 }
 
 // Only http and https pages; local and private addresses need A11Y_MCP_ALLOW_LOCAL=1, because an assistant can be steered by what it reads.
-// A public name that resolves to a private address is not caught here.
-export function checkUrl(value, { allowLocal = false } = {}) {
-  const url = supportedUrl(value);
+// A public name that resolves to a private address is not caught here. With BASE_URL set, a path such as /work/dashboard is enough.
+export function checkUrl(value, { allowLocal = false, env = process.env } = {}) {
+  const url = targetUrl(value, env);
   if (privateHost(url.hostname) && !allowLocal) throw new Error(`${url.host} is a local or private address. Set A11Y_MCP_ALLOW_LOCAL=1 for the MCP server to audit it.`);
   return url;
 }
@@ -93,6 +95,44 @@ export function insideFolder(file, folders, base = folders.at(-1) ?? process.cwd
   });
   if (!ok) throw new Error(`${file} is outside ${folders.filter(Boolean).join(" and ")}.`);
   return full;
+}
+
+// Signing in through MCP uses the same environment variables as the command line, and only those: no tool
+// takes a credential, and nothing the server returns holds one.
+export const signInRoles = ["interviewer", "candidate"];
+const needs = {
+  interviewer: ["HR_INTERVIEWER_EMAIL", "HR_INTERVIEWER_PASSWORD"],
+  candidate: ["HR_CANDIDATE_NAME", "HR_CANDIDATE_EMAIL"],
+};
+const secretNames = [...needs.interviewer, ...needs.candidate];
+
+export function missingFor(role, env = process.env) {
+  return (needs[role] ?? []).filter((name) => !env[name]);
+}
+
+// What is set for each role, by name only. Values are never read out, apart from the two addresses, which are not secret.
+export function signInStatus(env = process.env, cwd = process.cwd()) {
+  const session = resolve(cwd, env.HR_INTERVIEWER_SESSION || ".auth/interviewer.json");
+  const set = (names) => Object.fromEntries(names.map((name) => [name, Boolean(env[name])]));
+  const interviewerMissing = missingFor("interviewer", env);
+  const candidateMissing = missingFor("candidate", env);
+  return {
+    baseUrl: env.BASE_URL || null,
+    loginUrl: env.HR_LOGIN_URL || "/work/login",
+    interviewer: { ready: !interviewerMissing.length && Boolean(env.BASE_URL || /^https?:/i.test(env.HR_LOGIN_URL ?? "")), set: set(needs.interviewer), missing: interviewerMissing, savedSession: existsSync(session) ? session : null },
+    candidate: { ready: !candidateMissing.length, set: { ...set(needs.candidate), CANDIDATE_URL: Boolean(env.CANDIDATE_URL) }, missing: candidateMissing },
+    note: "Set these in the environment the assistant starts the server with (its MCP settings), never in a tool call. Values are never shown.",
+  };
+}
+
+// A last guard: if a credential ever reached a run's output, it is replaced before the assistant sees it.
+export function hideSecrets(text, env = process.env) {
+  let out = String(text ?? "");
+  for (const name of secretNames) {
+    const value = env[name];
+    if (value && value.length >= 3) out = out.split(value).join(`[${name}]`);
+  }
+  return out;
 }
 
 export function runFolder(root, tool, now = new Date()) {
@@ -167,6 +207,7 @@ export function findingsOf(json, { results = [...findingResults], limit = 50 } =
     summary: shorten(check.reason ?? check.summary ?? check.rule?.help),
     fix: check.suggestedFix ? { explanation: check.suggestedFix.explanation, after: shorten(check.suggestedFix.after, 600), verified: check.suggestedFix.verified ?? null } : null,
     step: check.step ?? null,
+    ...(guidedQuestion(check) && { guided: { question: guidedQuestion(check).question, answer: check.guided?.answer ?? null, note: check.guided?.note ?? null } }),
   })));
   return { total: all.length, shown: Math.min(all.length, limit), findings: all.slice(0, limit) };
 }
@@ -178,6 +219,7 @@ export function summaryOf(json) {
     pages: runs.map((run) => ({ page: run.case, result: run.result, errors: (run.errors ?? []).slice(0, 5) })),
     counts: { fail: count("fail"), needsReview: count("needs-review"), advisory: count("advisory"), inconclusive: count("inconclusive"), pass: count("pass") },
     checkpoints: runs.flatMap((run) => (run.checkpoints ?? []).filter(({ result }) => result && result !== "pass").map(({ id, title, result }) => ({ id, title, result }))).slice(0, 40),
+    guidedChecks: guidedSummary(runs),
   };
 }
 
@@ -203,8 +245,8 @@ export async function explain(id) {
   return null;
 }
 
-const text = (value) => ({ content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value, null, 2) }] });
-const failure = (message) => ({ isError: true, content: [{ type: "text", text: message }] });
+const text = (value) => ({ content: [{ type: "text", text: hideSecrets(typeof value === "string" ? value : JSON.stringify(value, null, 2)) }] });
+const failure = (message) => ({ isError: true, content: [{ type: "text", text: hideSecrets(message) }] });
 
 async function readReport(file) {
   return JSON.parse(await readFile(file, "utf8"));
@@ -215,7 +257,7 @@ async function finished(tool, folder, report, { code, output }) {
   try {
     json = await readReport(report);
   } catch {
-    return failure(`The ${tool} run ended with code ${code} and wrote no report.\n\n${output.slice(-3000)}`);
+    return failure(`The ${tool} run ended with code ${code} and wrote no report.\n\n${hideSecrets(output).slice(-3000)}`);
   }
   return text({
     exitCode: code,
@@ -225,7 +267,7 @@ async function finished(tool, folder, report, { code, output }) {
     folder,
     ...summaryOf(json),
     topFindings: findingsOf(json, { limit: 15 }).findings,
-    log: output.split("\n").slice(-25).join("\n"),
+    log: hideSecrets(output).split("\n").slice(-25).join("\n"),
   });
 }
 
@@ -233,7 +275,9 @@ export function createServer(options = settings()) {
   const server = new McpServer({ name: "deque-a11y-auditor", version: version() }, {
     instructions: "Accessibility audits for web pages with VoiceOver, NVDA, a virtual screen reader, or browser-only checks. "
       + "Start with audit_page for a page, run_test_case for an authored journey, then list_findings and explain_rule. "
-      + "Verdicts come from scripted checks; AI findings are advisory and marked as such.",
+      + "compare_runs shows what is new, fixed and still open between two runs. "
+      + "For signed-in pages, give role (interviewer or candidate): the server signs in with credentials from its own environment variables; check sign_in_status first. Never ask the user for a password. "
+      + "Verdicts come from scripted checks; AI findings are advisory and marked as such. Findings with a guided check need a person's yes or no answer in the HTML report.",
   });
   const folders = [options.root, options.workspace].filter(Boolean);
   const base = options.workspace ?? options.root;
@@ -248,6 +292,20 @@ export function createServer(options = settings()) {
     timeoutMs: options.timeoutMs, cwd: base, signal: extra?.signal, onTick: progress(extra, label),
   }));
 
+  // Sign-in inputs shared by the tools that open a page. No input takes a credential.
+  const roleInput = z.enum(["interviewer", "candidate"]).optional().describe("Sign in first as this role, with the credentials in the server's environment variables (see sign_in_status). For candidate, the page is the interview link.");
+  const landingReady = z.string().min(1).max(300).optional().describe("With role: a CSS selector that exists only when signed in, so a run on an ended session is reported as blocked, not as results.");
+  const maskedEvidence = z.boolean().optional().describe("With role: keep screenshots, selectors and page text in the report, with typed values masked. Only for a test account (default: restricted evidence).");
+  const signInArgs = (role, ready, masked) => {
+    if (!role) return { args: [] };
+    const missing = missingFor(role);
+    if (missing.length) return { error: `Signing in as the ${role} needs ${missing.join(" and ")} in the environment the MCP server starts with. Set them in the assistant's MCP settings for this server, not in a tool call.` };
+    if (!ready) return { error: "Give landing_ready with role: a selector that exists only when signed in." };
+    return { args: [`--role=${role}`, "--sign-in", `--landing-ready=${ready}`, ...(masked ? ["--masked-evidence"] : [])] };
+  };
+  // The run tools can sign in and submit a form, so they are not marked read-only.
+  const runTool = { readOnlyHint: false, destructiveHint: false, openWorldHint: true };
+
   server.registerTool("audit_page", {
     title: "Audit a page",
     description: "Scan one web page with no test case: axe-core rules, keyboard and focus checks, and the speech rules. Takes about a minute. Returns counts, top findings, and the HTML report path.",
@@ -256,36 +314,56 @@ export function createServer(options = settings()) {
       button: z.string().optional().describe("Also scan the page after pressing the button with this accessible name."),
       max_tabs: z.number().int().min(1).max(1000).optional().describe("Most Tab presses on the page (default 120)."),
       explore: z.number().int().min(0).max(2000).optional().describe("Random key presses after the scan, to find dialogs that trap or lose focus (default 0)."),
+      role: roleInput,
+      landing_ready: landingReady,
+      masked_evidence: maskedEvidence,
     },
-    annotations: { readOnlyHint: true, openWorldHint: true },
-  }, async ({ url, button, max_tabs: maxTabs, explore }, extra) => {
+    annotations: runTool,
+  }, async ({ url, button, max_tabs: maxTabs, explore, role, landing_ready: ready, masked_evidence: masked }, extra) => {
     let address;
     try { address = checkUrl(url, options); } catch (error) { return failure(error.message); }
+    const signIn = signInArgs(role, ready, masked);
+    if (signIn.error) return failure(signIn.error);
     const folder = runFolder(options.root, "audit-page");
     await mkdir(folder, { recursive: true });
     const report = join(folder, "discovery.json");
     // Values go after "=", so one that starts with a dash is never read as an option.
-    const args = [`--url=${address.href}`, `--report=${report}`, ...(button ? [`--button=${button}`] : []), ...(maxTabs ? [`--max-tabs=${maxTabs}`] : []), ...(explore ? [`--explore=${explore}`] : [])];
+    const args = [`--url=${address.href}`, `--report=${report}`, ...(button ? [`--button=${button}`] : []), ...(maxTabs ? [`--max-tabs=${maxTabs}`] : []), ...(explore ? [`--explore=${explore}`] : []), ...signIn.args];
     return finished("audit_page", folder, report, await runFor(extra, "Scanning the page", "discover.mjs", args));
   });
 
   server.registerTool("run_test_case", {
     title: "Run a test case",
-    description: "Run an authored test case (a JSON journey of key presses and expected speech). reader picks who listens: browser-only (any computer), virtual (a simulated reader, any computer), voiceover (macOS) or nvda (Windows). A real reader takes over this computer's speech and keyboard while it runs.",
+    description: "Run an authored test case (a JSON journey of key presses and expected speech). reader picks who listens: browser-only (any computer), virtual (a simulated reader, any computer), voiceover (macOS) or nvda (Windows). A real reader takes over this computer's speech and keyboard while it runs. A case with a roles list signs each role in by itself from the server's environment variables; for a one-role case on a signed-in page, give role.",
     inputSchema: {
       case_file: z.string().describe("Path to the case JSON, for example cases/candidates.json."),
       reader: z.enum(["browser-only", "virtual", "voiceover", "nvda"]).default("browser-only"),
       url: z.string().optional().describe("Run the case against this page instead of the one in the case file."),
       video: z.enum(["off", "failures", "all"]).optional().describe("Record a video of the run (default off)."),
+      role: z.enum(["interviewer", "candidate"]).optional().describe("Sign in first as this role, with the credentials in the server's environment variables (see sign_in_status). For candidate, url is the interview link. Not for a case with a roles list."),
+      ready: z.string().min(1).max(300).optional().describe("A CSS selector to wait for before the first step."),
     },
-    annotations: { readOnlyHint: true, openWorldHint: true },
-  }, async ({ case_file: caseFile, reader, url, video }, extra) => {
+    annotations: runTool,
+  }, async ({ case_file: caseFile, reader, url, video, role, ready }, extra) => {
     let file;
     let address;
     try {
       if (!options.workspace) throw new Error("This server has no working folder, so it reads no case files. Start it from the project folder, or set A11Y_MCP_WORKSPACE.");
       file = insideFolder(caseFile, folders, base);
       if (!/\.json$/i.test(file)) throw new Error("The case file must be a .json file.");
+      let plan = null;
+      try { plan = JSON.parse(await readFile(file, "utf8")); } catch { throw new Error("The case file is not valid JSON."); }
+      if (plan?.roles) {
+        if (role) throw new Error("This case has a roles list, which signs each role in by itself; leave out role.");
+        if (url) throw new Error("This case has a roles list, which gives each role's page; leave out url.");
+        const missing = [...new Set(Object.values(plan.roles).flatMap((entry) => (entry?.signIn ? missingFor(entry.signIn) : [])))];
+        if (missing.length) throw new Error(`This case signs roles in, which needs ${missing.join(", ")} in the environment the MCP server starts with. Set them in the assistant's MCP settings for this server, not in a tool call.`);
+      }
+      if (role) {
+        const missing = missingFor(role);
+        if (missing.length) throw new Error(`Signing in as the ${role} needs ${missing.join(" and ")} in the environment the MCP server starts with. Set them in the assistant's MCP settings for this server, not in a tool call.`);
+        if (role === "candidate" && !url) throw new Error("Give url, the candidate's interview link.");
+      }
       if (url) address = checkUrl(url, options);
       if (["voiceover", "nvda"].includes(reader) && !(readersHere[process.platform] ?? []).includes(reader)) {
         throw new Error(`${reader === "voiceover" ? "VoiceOver needs macOS" : "NVDA needs Windows"}. On this computer use browser-only or virtual${readersHere[process.platform] ? `, or ${readersHere[process.platform][0]}` : ""}.`);
@@ -298,7 +376,8 @@ export function createServer(options = settings()) {
     const report = join(folder, "audit.json");
     const args = [`--case=${file}`, `--report=${report}`, `--html=${join(folder, "audit.html")}`, `--xlsx=${join(folder, "audit.xlsx")}`,
       ...(reader === "browser-only" ? ["--browser-only"] : reader === "virtual" ? ["--reader=virtual"] : []),
-      ...(address ? [`--url=${address.href}`] : []), ...(video ? [`--video=${video}`] : [])];
+      ...(address ? [`--url=${address.href}`] : []), ...(video ? [`--video=${video}`] : []),
+      ...(role ? [`--role=${role}`, "--sign-in"] : []), ...(ready ? [`--ready=${ready}`] : [])];
     return finished("run_test_case", folder, report, await runFor(extra, "Running the test case", "audit.mjs", args));
   });
 
@@ -308,16 +387,21 @@ export function createServer(options = settings()) {
     inputSchema: {
       url: z.string(),
       items: z.number().int().min(1).max(2000).optional().describe("Most items to read (default 200)."),
+      role: roleInput,
+      landing_ready: landingReady,
+      masked_evidence: maskedEvidence,
     },
-    annotations: { readOnlyHint: true, openWorldHint: true },
-  }, async ({ url, items }, extra) => {
+    annotations: runTool,
+  }, async ({ url, items, role, landing_ready: ready, masked_evidence: masked }, extra) => {
     if (!readersHere[process.platform]) return failure("The read-through needs VoiceOver on macOS or NVDA on Windows. Use audit_page here instead.");
     let address;
     try { address = checkUrl(url, options); } catch (error) { return failure(error.message); }
+    const signIn = signInArgs(role, ready, masked);
+    if (signIn.error) return failure(signIn.error);
     const folder = runFolder(options.root, "reading-order");
     await mkdir(folder, { recursive: true });
     const report = join(folder, "reading-order.json");
-    return finished("reading_order", folder, report, await runFor(extra, "Reading the page", "reading-order.mjs", [`--url=${address.href}`, `--report=${report}`, ...(items ? [`--items=${items}`] : [])]));
+    return finished("reading_order", folder, report, await runFor(extra, "Reading the page", "reading-order.mjs", [`--url=${address.href}`, `--report=${report}`, ...(items ? [`--items=${items}`] : []), ...signIn.args]));
   });
 
   server.registerTool("list_findings", {
@@ -363,6 +447,41 @@ export function createServer(options = settings()) {
     }
     return text({ root: options.root, runs });
   });
+
+  server.registerTool("compare_runs", {
+    title: "Compare two runs",
+    description: "Compare an earlier run (the baseline) with a later one: which findings are new, which were fixed, and which are still open. Takes the evidence JSON files, suite.json files or run folders that earlier runs returned. Writes compare.json and compare.html, the later run's report with new findings marked.",
+    inputSchema: {
+      baseline: z.string().describe("The earlier run: an evidence .json, a suite.json, or a run folder."),
+      current: z.string().describe("The later run, in the same form."),
+      limit: z.number().int().min(1).max(200).optional().describe("Most new and fixed findings to list (default 20 each)."),
+    },
+    annotations: { readOnlyHint: true },
+  }, async ({ baseline, current, limit = 20 }) => {
+    try {
+      const [before, after] = [insideFolder(baseline, folders, base), insideFolder(current, folders, base)];
+      const folder = runFolder(options.root, "compare");
+      const { comparison, json, html } = await writeComparison({ baseline: before, current: after, output: folder });
+      const all = (name) => comparison.journeys.flatMap((journey) => journey[name]);
+      return text({
+        meaning: sentence(comparison),
+        counts: comparison.counts,
+        report: html, evidence: json, folder,
+        journeys: comparison.journeys.map(({ page, role, reader, status, why, new: added, fixed, open }) => ({ page, role, reader, status, ...(why && { why }), new: added.length, fixed: fixed.length, open: open.length })).slice(0, 50),
+        new: all("new").slice(0, limit),
+        fixed: all("fixed").slice(0, limit),
+      });
+    } catch (error) {
+      return failure(error.message);
+    }
+  });
+
+  server.registerTool("sign_in_status", {
+    title: "Check sign-in settings",
+    description: "Show whether the server can sign in as the interviewer or the candidate: which of the required environment variables are set (names only, never values), BASE_URL, and whether a saved interviewer session exists.",
+    inputSchema: {},
+    annotations: { readOnlyHint: true },
+  }, async () => text(signInStatus(process.env, base)));
 
   server.registerTool("selftest", {
     title: "Run the self-test",

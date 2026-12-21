@@ -157,3 +157,58 @@ Back to the [feature index](README.md).
 - Record the interaction check and explorer windows too, as their own videos.
 - Trim the video to the parts around failures in `failures` mode.
 - Add an audio track from the real reader on macOS, where it can be captured, so people can hear the run.
+
+## 7. Compare two runs: new, fixed, and still open
+
+**What it does.** Lines an earlier run (the baseline) up with a later one and sorts every finding into new, fixed, or still open, so a team can see what a change broke or fixed without reading two whole reports. It is available on the command line (`npm run compare`), inside a rebuilt report (`npm run report -- --baseline ...`), and through the MCP server (`compare_runs`).
+
+**How it is implemented** (`src/compare.mjs`)
+
+- `loadEntries()` reads an evidence JSON (one run or a list), a `suite.json` (following each run's `evidence` path), or a folder of them, such as `auto`'s output folder, and keeps the file each run came from so the report still finds its screenshots.
+- `journeyOf()` names a journey by its case, role, and reader. `compareRuns()` compares each journey only with itself; one that was `blocked` or a `runner-error` in either run is `not-comparable`, and one found in only one run is `only-baseline` or `only-current`.
+- `findingKey()` is the rule id, the checkpoint, and the element (selector and state), with runs of three or more digits ignored because generated ids change. A journey check, which has no rule, uses its step, key, and expected value instead.
+- `compareJourney()` groups findings by key and matches them by count: the first matches are still open (with the earlier result kept as `was` when it changed), extra ones in the later run are new, and extra ones in the baseline are fixed. Matching by count keeps restricted evidence, where every selector reads "Restricted evidence", from collapsing many findings into one.
+- New findings get `change: "new"`, which the HTML report already shows as a **New** badge, on discovery findings and on journey checks. `renderComparison()` in `src/reporting.mjs` adds a **Compared with the baseline** section on top: a table per journey and the lists of new, fixed, and still-open findings.
+- `writeComparison()` writes `compare.json` and `compare.html`. With `--fail-on-new`, the exit code is 1 when a new finding is a failure.
+- The MCP tool `compare_runs` (`src/mcp-server.mjs`) reads only inside the results and project folders, writes into a new run folder, and returns the counts, a one-line summary, each journey's counts, and the new and fixed findings.
+
+**What it uses.** Plain JavaScript (`Map.groupBy`); no new package.
+
+**Limitations**
+
+- A finding is the same only when its element matches. A page whose markup changed enough to change the selector shows the same problem as one fixed and one new.
+- Pages and journeys are matched by name, so renaming a case, or comparing `discover` runs of two different pages (both are called "Landing page"), compares things that are not the same.
+- Only Failed, Needs review, Best practice, and Inconclusive findings are compared; checkpoint results and passes are not.
+- The comparison report has no Excel download; rebuild with `npm run report -- --baseline ...` for one.
+
+**Possible improvements**
+
+- Match findings that moved by their markup and position too, as `mergeRepeated()` does across pages.
+- Keep the last main-branch run in CI and compare every pull request with it, failing only on new failures.
+- Compare checkpoint results and the trend history as well.
+
+## 8. Guided yes or no checks for what a script cannot decide
+
+**What it does.** Turns the findings that need a person into short questions in the HTML report, such as "Do the captions cover all the speech in the video, and match what is said?", "Does the text alternative describe what the image shows or does, in this place?", "Can you tell where this link goes, or what this control does, from its name and the sentence around it?", and "Does the page title say which page or step this is, and differ from other pages?". The answers are saved with the evidence.
+
+**How it is implemented**
+
+- `src/guided.mjs` holds the questions by rule id (`guidedQuestions`), each with the answer that means a problem (`problemIf`) and an optional hint. `guidedQuestion()` gives a question to findings that are Needs review or Inconclusive, and to Best practice findings whose rule has one; other review items get "Is this a real problem for screen reader or keyboard users?". Failures get none.
+- `guidedBlock()` in `src/reporting.mjs` renders a `fieldset` with a `legend`, three radio buttons (Yes, No, Not sure), a labelled note field, and the saved answer, next to the finding's suggested fix. The side panel shows "N of M answered, K found a problem", and a polite live region confirms each save.
+- The report's script writes each answer onto its finding in the embedded evidence JSON (`guided`: question, `problemIf`, answer, note, `answeredAt`), so **Download JSON** and **Download HTML** carry it, and into `localStorage` under the runs' ids, so it survives a reload; a newer answer wins. `npm run report` on the downloaded JSON shows every answer already given.
+- `src/violations.mjs` adds an answered check to the Excel **Comments** column. The MCP server's `list_findings` returns each finding's question and answer, and run summaries include `guidedChecks` (asked, answered, problems).
+- The answer never changes the scripted result: it is a person's judgment, kept beside it.
+
+**What it uses.** Plain HTML form controls and the report's existing inline script; no new package.
+
+**Limitations**
+
+- Questions are asked only where a finding exists. An image whose alt text raised no finding gets no question, so a full alt-text review still needs a person to go through the page.
+- Answers in browser storage stay in that browser; they reach other people only through Download JSON or Download HTML.
+- If the browser blocks storage for the page, the answer is kept only until the page is closed, unless it is downloaded.
+
+**Possible improvements**
+
+- Ask page-level questions for checkpoints that are "Test by hand", such as captions for every video and the page title of every page.
+- Let a "problem" answer raise a failure in a rebuilt report, behind an option, for teams that want a person's verdict to count.
+- Measure how often people's answers agree with the AI judgment checks for the same rules.
