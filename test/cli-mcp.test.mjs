@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { commands, doctor, run, usage, version } from "../src/cli.mjs";
-import { checkUrl, createServer, exclusive, explain, findingsOf, insideFolder, privateHost, runFolder, runScript, settings, summaryOf } from "../src/mcp-server.mjs";
+import { checkUrl, createServer, exclusive, explain, findingsOf, hideSecrets, insideFolder, missingFor, privateHost, runFolder, runScript, settings, signInStatus, summaryOf } from "../src/mcp-server.mjs";
 
 const src = (file) => fileURLToPath(new URL(`../src/${file}`, import.meta.url));
 
@@ -95,6 +95,33 @@ test("checkUrl keeps local and private addresses out unless allowed", () => {
   assert.equal(checkUrl("http://172.32.0.1/").hostname, "172.32.0.1");
   assert.throws(() => checkUrl("file:///etc/passwd", { allowLocal: true }), /HTTP or HTTPS/);
   assert.throws(() => checkUrl("https://user:pw@example.com"), /credentials/);
+  assert.equal(checkUrl("/work/dashboard", { env: { BASE_URL: "https://www.hackerrank.com" } }).href, "https://www.hackerrank.com/work/dashboard");
+  assert.throws(() => checkUrl("/work/dashboard", { env: {} }), /BASE_URL/);
+  assert.throws(() => checkUrl("dashboard.html", { env: { BASE_URL: "http://127.0.0.1:8731/practice" } }), /local or private address/);
+});
+
+test("sign-in settings are reported by name, never by value", () => {
+  const env = { BASE_URL: "https://www.hackerrank.com", HR_INTERVIEWER_EMAIL: "someone@example.com", HR_CANDIDATE_NAME: "Test Person" };
+  assert.deepEqual(missingFor("interviewer", env), ["HR_INTERVIEWER_PASSWORD"]);
+  assert.deepEqual(missingFor("candidate", env), ["HR_CANDIDATE_EMAIL"]);
+  const status = signInStatus(env, tmpdir());
+  assert.equal(status.baseUrl, "https://www.hackerrank.com");
+  assert.equal(status.loginUrl, "/work/login");
+  assert.equal(status.interviewer.ready, false);
+  assert.deepEqual(status.interviewer.set, { HR_INTERVIEWER_EMAIL: true, HR_INTERVIEWER_PASSWORD: false });
+  assert.deepEqual(status.candidate.set, { HR_CANDIDATE_NAME: true, HR_CANDIDATE_EMAIL: false, CANDIDATE_URL: false });
+  assert.equal(status.interviewer.savedSession, null);
+  const shown = JSON.stringify(status);
+  assert.ok(!shown.includes("someone@example.com") && !shown.includes("Test Person"), "no value is shown");
+  assert.equal(signInStatus({ ...env, HR_INTERVIEWER_PASSWORD: "x-secret" }, tmpdir()).interviewer.ready, true);
+  assert.equal(signInStatus({ HR_INTERVIEWER_EMAIL: "a@b.c", HR_INTERVIEWER_PASSWORD: "x-secret" }, tmpdir()).interviewer.ready, false, "without BASE_URL the sign-in page has no address");
+});
+
+test("hideSecrets replaces any credential value that reaches the output", () => {
+  const env = { HR_INTERVIEWER_PASSWORD: "hunter2-secret", HR_CANDIDATE_EMAIL: "cand@example.com", HR_CANDIDATE_NAME: "ab" };
+  assert.equal(hideSecrets("typed hunter2-secret then cand@example.com, ab", env), "typed [HR_INTERVIEWER_PASSWORD] then [HR_CANDIDATE_EMAIL], ab");
+  assert.equal(hideSecrets("nothing here", {}), "nothing here");
+  assert.equal(hideSecrets(JSON.stringify({ log: 'pa"ss\\word' }), { HR_INTERVIEWER_PASSWORD: 'pa"ss\\word' }), '{"log":"[HR_INTERVIEWER_PASSWORD]"}');
 });
 
 test("insideFolder refuses paths that leave the allowed folders, links included", async () => {
@@ -213,6 +240,13 @@ const sample = [
   ] },
 ];
 
+test("findingsOf carries the guided check and its answer", () => {
+  const listed = findingsOf([{ case: "Page", checks: [{ id: "sr-link-purpose", result: "needs-review", rule: { id: "sr-link-purpose", help: "x" }, guided: { answer: "no", note: "Read more" } }] }]);
+  assert.match(listed.findings[0].guided.question, /where this link goes/);
+  assert.equal(listed.findings[0].guided.answer, "no");
+  assert.equal(findingsOf(sample).findings[0].guided, undefined, "a failure needs no question");
+});
+
 test("findingsOf lists what needs attention, in report order", () => {
   const all = findingsOf(sample);
   assert.equal(all.total, 3);
@@ -260,10 +294,15 @@ test("the MCP server lists its tools with schemas", async () => {
   const { client, close } = await connected({ root: join(tmpdir(), "a11y-mcp-none"), workspace: process.cwd(), timeoutMs: 60_000, allowLocal: false });
   try {
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map(({ name }) => name).sort(), ["audit_page", "explain_rule", "list_findings", "list_runs", "reading_order", "run_test_case", "selftest"]);
+    assert.deepEqual(tools.map(({ name }) => name).sort(), ["audit_page", "compare_runs", "explain_rule", "list_findings", "list_runs", "reading_order", "run_test_case", "selftest", "sign_in_status"]);
     const audit = tools.find(({ name }) => name === "audit_page");
     assert.deepEqual(audit.inputSchema.required, ["url"]);
-    assert.equal(audit.annotations.readOnlyHint, true);
+    assert.equal(audit.annotations.readOnlyHint, false, "a run can sign in and submit a form");
+    assert.deepEqual(audit.inputSchema.properties.role.enum, ["interviewer", "candidate"]);
+    for (const tool of tools) {
+      const names = Object.keys(tool.inputSchema.properties ?? {});
+      assert.ok(!names.some((name) => /password|email|secret|token|credential/i.test(name)), `${tool.name} takes no credential`);
+    }
     const caseTool = tools.find(({ name }) => name === "run_test_case");
     assert.deepEqual(caseTool.inputSchema.properties.reader.enum, ["browser-only", "virtual", "voiceover", "nvda"]);
   } finally {
@@ -305,6 +344,33 @@ test("the MCP tools answer, and refuse what they should, without a browser", asy
     const runs = await client.callTool({ name: "list_runs", arguments: {} });
     const listedRuns = JSON.parse(runs.content[0].text);
     assert.equal(listedRuns.runs[0].evidence[0], report);
+
+    // Two saved runs: one finding fixed, one new, one still open.
+    const later = structuredClone(sample);
+    later[0].checks = later[0].checks.filter(({ id }) => id !== "label");
+    later[0].checks.push({ id: "button-name", result: "fail", selector: "[\"#go\"]", rule: { id: "button-name", help: "Buttons must have discernible text" }, checkpoint: "4.1.2.a", step: 9 });
+    await mkdir(join(root, "later"), { recursive: true });
+    await writeFile(join(root, "later", "discovery.json"), JSON.stringify(later));
+    const compared = await client.callTool({ name: "compare_runs", arguments: { baseline: report, current: join(root, "later", "discovery.json") } });
+    assert.equal(compared.isError, undefined, compared.content[0].text);
+    const comparison = JSON.parse(compared.content[0].text);
+    assert.deepEqual([comparison.counts.new, comparison.counts.fixed, comparison.counts.open], [1, 1, 2]);
+    assert.equal(comparison.new[0].id, "button-name");
+    assert.equal(comparison.fixed[0].id, "label");
+    assert.match(comparison.meaning, /^1 new, 1 fixed, 2 still open across 1 journey/);
+    assert.ok(existsSync(comparison.report) && existsSync(comparison.evidence));
+    const away = await client.callTool({ name: "compare_runs", arguments: { baseline: resolve("/etc/hostname"), current: report } });
+    assert.equal(away.isError, true);
+
+    const status = await client.callTool({ name: "sign_in_status", arguments: {} });
+    assert.ok(JSON.parse(status.content[0].text).interviewer.set);
+
+    const noReady = await client.callTool({ name: "audit_page", arguments: { url: "https://example.com", role: "interviewer" } });
+    assert.equal(noReady.isError, true);
+    assert.match(noReady.content[0].text, /HR_INTERVIEWER_EMAIL|landing_ready/);
+    const twoRoles = await client.callTool({ name: "run_test_case", arguments: { case_file: "cases/practice-two-roles.json", role: "interviewer" } });
+    assert.equal(twoRoles.isError, true);
+    assert.match(twoRoles.content[0].text, /roles list/);
 
     if (!["darwin", "win32"].includes(process.platform)) {
       const order = await client.callTool({ name: "reading_order", arguments: { url: "https://example.com" } });

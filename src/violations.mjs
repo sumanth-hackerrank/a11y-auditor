@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { dirname, relative, resolve, sep } from "node:path";
 import XlsxPopulate from "xlsx-populate";
 import { checkpoints, impactLevels } from "./checkpoints.mjs";
+import { verdictOf } from "./guided.mjs";
 
 export const headers = [
   "Rule ID", "Description", "Help", "Help URL", "Impact", "Manual SR", "Needs Review SR", "IGT",
@@ -58,6 +59,14 @@ function issueSummary(check) {
   return `Step ${check.step}, ${check.key}. Expected ${display(check.expected)}. Announcements: ${measured}.${message}`;
 }
 
+// A person's answer to the finding's guided check, from the HTML report, kept with the fix steps.
+function guidedComment(guided) {
+  if (!guided?.answer) return null;
+  const answer = { yes: "Yes", no: "No", "not-sure": "Not sure" }[guided.answer] ?? guided.answer;
+  const meaning = { problem: "a problem to fix", "no-problem": "no problem", "not-sure": "not decided" }[verdictOf(guided.answer, guided.problemIf)];
+  return [`Guided check: ${guided.question ?? ""}`.trim(), `Answer: ${answer} (${meaning})${guided.answeredAt ? `, ${guided.answeredAt.slice(0, 10)}` : ""}`, guided.note && `Note: ${guided.note}`].filter(Boolean).join("\n");
+}
+
 function fixSteps({ fix, verify, checkpoint }) {
   if (!fix) return checkpoint ? `Deque checkpoint ${checkpoint}` : null;
   return [`Deque checkpoint ${checkpoint}`, "Fix", ...fix.map((step, index) => `${index + 1}. ${step}`), "Verify", ...verify].join("\n");
@@ -94,7 +103,7 @@ export async function writeViolations(output, entries, { buffer = false, links }
         links ? (links.has(`${source}\0${step?.number}`)
           ? { text: "Open screenshot", hyperlink: links.get(`${source}\0${step.number}`) } : null)
           : screenshotLink(run, step, source, output),
-        null, null, check.issueType ?? "Violation", fixSteps(check),
+        null, null, check.issueType ?? "Violation", [guidedComment(check.guided), fixSteps(check)].filter(Boolean).join("\n\n") || null,
       ];
       sheet.row(rowNumber).height(64);
       sheet.range(`A${rowNumber}:V${rowNumber}`).style({

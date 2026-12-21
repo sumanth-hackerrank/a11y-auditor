@@ -104,7 +104,7 @@ nav button:disabled{opacity:.45;cursor:default}
     <div class="grid3">
       <div class="card c1"><p class="small">Stage 1 proves the checks work</p><div class="num t1">30 / 30</div><p>planted bugs caught on the practice site, with 0 false alarms on its clean pages, on Linux, macOS and Windows.</p></div>
       <div class="card c2"><p class="small">Stage 2 proves the speech is right</p><div class="num t2">100%</div><p>agreement with the people who recorded W3C ARIA-AT results for NVDA, on all 315 assertions.</p></div>
-      <div class="card c3"><p class="small">Stage 3 makes it easy to use</p><div class="num t3">3 doors</div><p>MCP server with 7 tools, a command line tool and a GitHub Action. AI advises and never changes a verdict.</p></div>
+      <div class="card c3"><p class="small">Stage 3 makes it easy to use</p><div class="num t3">3 doors</div><p>MCP server with 9 tools, a command line tool and a GitHub Action. AI advises and never changes a verdict.</p></div>
     </div>
   </div>
 </section>
@@ -351,9 +351,9 @@ npm run sign-in -- --role candidate \
   <div class="body">
     <h2 id="h12a">The same engine behind every door</h2>
     <div class="grid3">
-      <div class="card c3"><h3>Command line</h3><p>14 commands plus <code>doctor</code>. Exit 0 pass, 1 findings, 2 could not finish.</p><pre>npx --yes github:sumanthtps/deque-a11y-auditor \
+      <div class="card c3"><h3>Command line</h3><p>15 commands plus <code>doctor</code>. Exit 0 pass, 1 findings, 2 could not finish.</p><pre>npx --yes github:sumanthtps/deque-a11y-auditor \
   discover --url https://example.com</pre></div>
-      <div class="card c3"><h3>MCP server</h3><p><code>audit_page</code>, <code>run_test_case</code>, <code>reading_order</code>, <code>list_findings</code>, <code>explain_rule</code>, <code>list_runs</code>, <code>selftest</code>. Private addresses refused.</p><pre>claude mcp add a11y-auditor -- \
+      <div class="card c3"><h3>MCP server</h3><p>9 tools, among them <code>audit_page</code>, <code>run_test_case</code>, <code>compare_runs</code> and <code>sign_in_status</code>. Signs in from environment variables only. Private addresses refused.</p><pre>claude mcp add a11y-auditor -- \
   npx --yes github:sumanthtps/deque-a11y-auditor mcp</pre></div>
       <div class="card c3"><h3>GitHub Action</h3><p>Browser-only or virtual on any runner, VoiceOver on macOS, NVDA on Windows. Uploads the report.</p><pre>- uses: sumanthtps/deque-a11y-auditor@main
   with:
@@ -361,6 +361,21 @@ npm run sign-in -- --role candidate \
     url: https://example.com</pre></div>
     </div>
     <p class="small">Each pull request also gets an AI code review from two open models in Ollama. It never blocks a merge; a weekly job checks it still catches 5 seeded bugs.</p>
+  </div>
+</section>
+
+<section class="slide" aria-labelledby="h12b">
+  <div class="band b3"><b>Stage 3</b> New on December 21</div>
+  <div class="body">
+    <h2 id="h12b">Three improvements from the BrowserStack comparison</h2>
+    <div class="grid3">
+      <div class="card c3"><h3>Compare two runs</h3><p>Every finding sorted into new, fixed or still open. New ones get a New badge in the report, and <code>--fail-on-new</code> fails CI only on a new failure. Also an MCP tool.</p><pre>npm run compare -- \
+  --baseline results/last-week \
+  --current results/today</pre></div>
+      <div class="card c3"><h3>Guided checks</h3><p>A yes or no question beside each finding a script cannot decide: captions, alt text, link context, page titles. Answers are saved in the report's JSON and in Excel, and never change a verdict.</p></div>
+      <div class="card c3"><h3>Sign-in through MCP</h3><p><code>audit_page</code>, <code>run_test_case</code> and <code>reading_order</code> take a role, interviewer or candidate. Credentials come only from the server's environment; <code>sign_in_status</code> shows names, never values.</p></div>
+    </div>
+    <p class="small">Added in pull request #14 and tested in CI on Linux, macOS and Windows against the practice pages. Sign-in has not run on the real HackerRank pages yet, because that needs a test account.</p>
   </div>
 </section>
 

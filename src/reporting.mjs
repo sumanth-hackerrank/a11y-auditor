@@ -7,6 +7,7 @@ import { historyFor, trendChart } from "./history.mjs";
 import { dirname, relative, resolve, sep } from "node:path";
 import { shortClock, webVtt } from "./video.mjs";
 import { coverageMap, loadAgreement } from "./coverage-map.mjs";
+import { guidedQuestion, guidedSummary, verdictOf } from "./guided.mjs";
 
 const escape = (value) => String(value ?? "—").replace(/[&<>"']/g, (char) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -86,7 +87,27 @@ function fixBlock(fix, about = "") {
     <p class="where"><span>Change to</span> <button type="button" class="copy" data-copy="${id}" data-about="${escape(about)}">Copy the fix<span class="sr-only">${escape(forWhat)}</span></button></p><pre id="${id}" tabindex="0" role="region" aria-label="Suggested code${escape(forWhat)}">${escape(fix.after)}</pre></div>`;
 }
 
-async function renderInstance(check, step, source, shared) {
+const answerWords = { yes: "Yes", no: "No", "not-sure": "Not sure" };
+const verdictWords = { problem: "a problem to fix", "no-problem": "no problem", "not-sure": "not decided" };
+
+// A guided check: a yes or no question for a finding that a person must decide, saved on the finding.
+function guidedBlock(check, where) {
+  const ask = guidedQuestion(check);
+  if (!ask || !where) return "";
+  const { run, index } = where;
+  const name = `guided-${run}-${index}`;
+  const saved = check.guided?.answer ? check.guided : null;
+  const said = saved ? `Answered ${answerWords[saved.answer] ?? saved.answer}${saved.answeredAt ? ` on ${saved.answeredAt.slice(0, 10)}` : ""}: ${verdictWords[verdictOf(saved.answer, saved.problemIf ?? ask.problemIf)]}.` : "Not answered yet.";
+  return `<fieldset class="guided" data-run="${run}" data-check="${index}" data-problem-if="${escape(ask.problemIf)}" data-question="${escape(ask.question)}">
+    <legend>Guided check: ${escape(ask.question)}</legend>
+    ${ask.hint ? `<p class="quiet">${escape(ask.hint)}</p>` : ""}
+    <div class="choices">${Object.entries(answerWords).map(([value, word]) => `<label><input type="radio" name="${name}" value="${value}"${saved?.answer === value ? " checked" : ""}> ${word}</label>`).join("")}</div>
+    <label class="note">Note (optional)<input type="text" id="${name}-note" autocomplete="off" value="${saved?.note ? escape(saved.note) : ""}"></label>
+    <p class="answer quiet">${escape(said)}</p>
+  </fieldset>`;
+}
+
+async function renderInstance(check, step, source, shared, where) {
   const targets = selectors(check.selector);
   const axe = check.foundBy === "axe-core";
   const [lead, ...details] = shared ? [] : axe ? axeAdvice(check) : [check.summary];
@@ -103,18 +124,19 @@ async function renderInstance(check, step, source, shared) {
       ${check.expiredWaiver ? `<p class="where"><span>Waiver ended</span> ${escape(check.expiredWaiver.reason)}, ended ${escape(check.expiredWaiver.expires)}.</p>` : ""}
       ${check.component ? `<p class="where"><span>Part of</span> ${escape(check.component)}${check.pages?.length > 1 ? `, shared by ${check.pages.length} pages: fix it once` : ""}</p>` : ""}
       ${fixBlock(check.suggestedFix, [check.id, targets[0]].filter(Boolean).join(" on "))}
+      ${guidedBlock(check, where?.(check))}
       ${check.computed?.role ? `<p class="where"><span>Exposed as</span> <code>${escape(check.computed.name || "no name")}, ${escape(check.computed.role)}</code> (computed by the browser, not captured speech)</p>` : ""}
       ${check.sourceCode || step?.screenshot ? `<details><summary>Source${step?.screenshot ? " and whole page" : ""}, step ${escape(check.step)}</summary>${check.sourceCode ? `<pre tabindex="0" role="region" aria-label="Source at step ${escape(check.step)}">${escape(check.sourceCode)}</pre>` : ""}${await viewport(step, source)}</details>` : ""}
     </div>
   </li>`;
 }
 
-async function renderRule(checks, steps, source) {
+async function renderRule(checks, steps, source, where) {
   const [first] = checks;
   const { rule } = first;
   // Advice that is identical for every element is shown once.
   const shared = first.foundBy === "axe-core" && checks.every((check) => check.summary === first.summary) ? axeAdvice(first) : null;
-  const items = await Promise.all(checks.map((check) => renderInstance(check, steps.get(check.step), source, shared)));
+  const items = await Promise.all(checks.map((check) => renderInstance(check, steps.get(check.step), source, shared, where)));
   const link = /^https?:/.test(rule.url ?? "") ? `<a href="${escape(rule.url)}">About this requirement<span class="sr-only">: ${escape(rule.help)}</span></a>` : "";
   return `<article class="rule">
     <header><h4>${escape(rule.help)}</h4>
@@ -133,7 +155,7 @@ function bucket(items, key) {
 }
 const worst = (checks) => Math.min(...checks.map((check) => rank(ranks, check.result) * 10 + rank(severities, check.rule?.severity)));
 
-async function renderFindings(findings, steps, source, prefix) {
+async function renderFindings(findings, steps, source, prefix, where) {
   const groups = bucket(findings, (check) => check.checkpoint ?? "other").sort(([, a], [, b]) => worst(a) - worst(b));
   const contents = [];
   const sections = await Promise.all(groups.map(async ([id, checks], index) => {
@@ -142,7 +164,7 @@ async function renderFindings(findings, steps, source, prefix) {
     const [result] = checks.map((check) => check.result).sort((a, b) => rank(ranks, a) - rank(ranks, b));
     contents[index] = { anchor, title, count: checks.length, result };
     const rules = bucket(checks, (check) => check.id).sort(([, a], [, b]) => worst(a) - worst(b));
-    const cards = await Promise.all(rules.map(([, same]) => renderRule(same, steps, source)));
+    const cards = await Promise.all(rules.map(([, same]) => renderRule(same, steps, source, where)));
     return `<section class="group" id="${anchor}" aria-labelledby="${anchor}-title"><h3 id="${anchor}-title" tabindex="-1">${escape(title)}</h3>${cards.join("")}</section>`;
   }));
   return { contents, html: sections.join("\n") };
@@ -161,7 +183,7 @@ function renderCheck(check, titles) {
     ["Expected", details.expected], ["Found", details.actual], ["Heard", details.announcements?.length ? details.announcements : undefined],
     ["Message", details.messageText], ["Exposed as", details.accessibleSnapshot], ["Element", details.selector], ["Why", details.reason],
   ].filter(([, value]) => value !== undefined && value !== null);
-  return `<div class="check"><p class="summary">${badge(result)} <strong>${escape(id)}</strong> ${escape(titles.get(id) ?? "")}</p>
+  return `<div class="check"><p class="summary">${badge(result)}${check.change === "new" ? '<span class="badge new">New</span>' : ""} <strong>${escape(id)}</strong> ${escape(titles.get(id) ?? "")}</p>
     ${rows.length ? `<dl>${rows.map(([name, value]) => `<dt>${name}</dt><dd>${escape(plain(value))}</dd>`).join("")}</dl>` : ""}
     <details><summary>Raw evidence<span class="sr-only"> for ${escape(id)}, step ${escape(check.step)}</span></summary><pre tabindex="0" role="region" aria-label="Raw evidence for ${escape(id)}, step ${escape(check.step)}">${json(details)}</pre></details></div>`;
 }
@@ -256,7 +278,8 @@ async function renderRun({ run, source }, index, history = [], outputDir = ".") 
       return "";
     }
   }))).join("");
-  const { contents, html } = await renderFindings(findings, steps, source, prefix);
+  const positions = new Map(checks.map((check, position) => [check, position]));
+  const { contents, html } = await renderFindings(findings, steps, source, prefix, (check) => ({ run: index, index: positions.get(check) }));
   if (trend) contents.unshift({ anchor: `${prefix}-trend`, title: "Trend", count: historyFor(history, run).length });
   const journeyHtml = (await Promise.all(journey.map((step) => renderStep(step, checksAt(step), source, titles)))).join("");
   const stopsHtml = (await Promise.all(stops.map((step) => renderStop(step, checksAt(step)[0], source)))).join("");
@@ -340,6 +363,7 @@ table{width:100%;border-collapse:collapse;text-align:left;font-size:.92rem;backg
 .score-main .big{font-size:2rem;font-weight:700;line-height:1}.score-list{list-style:none;padding:0;display:grid;gap:.25rem;font-size:.92rem}
 .fix{border-left:4px solid var(--pass);background:var(--soft);border-radius:6px;padding:.7rem .9rem;margin:.3rem 0}.fix h5{font-size:.95rem;display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}.fix p{font-size:.92rem}
 .copy{font-size:.82rem;padding:.2rem .6rem;margin-left:.4rem}
+.guided{border:1px solid var(--line);border-left:4px solid var(--info);border-radius:6px;padding:.6rem .9rem;margin:.3rem 0;display:grid;gap:.4rem;min-width:0}.guided legend{font-weight:650;font-size:.95rem;padding:0 .2rem}.guided .choices{display:flex;flex-wrap:wrap;gap:.4rem 1.2rem}.guided .choices label{display:inline-flex;gap:.35rem;align-items:center;min-height:2rem;cursor:pointer}.guided .note{font-size:.9rem;display:grid;gap:.2rem;max-width:32rem}.guided .note input{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--muted);border-radius:6px;padding:.35rem .5rem}
 video{display:block;max-width:100%;height:auto;background:#000;border-radius:6px;margin:.4rem 0}.seek{font-size:.82rem;padding:.15rem .55rem;margin-left:.4rem;font-variant-numeric:tabular-nums}
 .transcript{display:grid;gap:.35rem;padding-left:0;list-style:none}.transcript li{display:flex;flex-wrap:wrap;gap:.4rem;align-items:baseline}.transcript .seek{margin-left:0}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
@@ -414,6 +438,71 @@ for (const button of document.querySelectorAll('.seek')) button.addEventListener
   player.scrollIntoView({ block: 'nearest' });
   player.focus();
 });
+// Guided checks: each answer is saved on its finding in the embedded JSON, so Download JSON and Download HTML
+// carry it, and in this browser's storage, so it survives a reload of the same report.
+const evidenceNode = document.querySelector('#evidence-json');
+const guidedSets = [...document.querySelectorAll('fieldset.guided')];
+if (guidedSets.length) {
+  const evidence = JSON.parse(evidenceNode.textContent);
+  const storeKey = 'a11y-guided:' + evidence.map((run) => run.runId || run.case).join('|');
+  const words = { yes: 'Yes', no: 'No', 'not-sure': 'Not sure' };
+  const verdict = (answer, problemIf) => answer === 'not-sure' ? 'not decided' : answer === problemIf ? 'a problem to fix' : 'no problem';
+  const checkOf = (set) => evidence[Number(set.dataset.run)]?.checks?.[Number(set.dataset.check)];
+  const keyOf = (set) => set.dataset.run + ':' + set.dataset.check;
+  let stored = {};
+  try { stored = JSON.parse(localStorage.getItem(storeKey) || '{}'); } catch {}
+  const write = () => {
+    evidenceNode.textContent = JSON.stringify(evidence, null, 2).split('<').join(String.fromCharCode(92) + 'u003c');
+    try { localStorage.setItem(storeKey, JSON.stringify(stored)); } catch {}
+  };
+  const total = () => {
+    const answered = guidedSets.filter((set) => checkOf(set)?.guided?.answer);
+    const problems = answered.filter((set) => { const saved = checkOf(set).guided; return saved.answer === (saved.problemIf || set.dataset.problemIf); });
+    return answered.length + ' of ' + guidedSets.length + ' answered, ' + problems.length + ' found a problem.';
+  };
+  const show = (set) => {
+    const saved = checkOf(set)?.guided;
+    for (const input of set.querySelectorAll('input[type=radio]')) {
+      input.checked = input.value === saved?.answer;
+      input.toggleAttribute('checked', input.checked);
+    }
+    const note = set.querySelector('input[type=text]');
+    note.value = saved?.note || '';
+    note.setAttribute('value', note.value);
+    set.querySelector('.answer').textContent = saved?.answer ? 'Answered ' + words[saved.answer] + ' on ' + saved.answeredAt.slice(0, 10) + ': ' + verdict(saved.answer, saved.problemIf || set.dataset.problemIf) + '.' : 'Not answered yet.';
+  };
+  const record = (set, answer, note) => {
+    const check = checkOf(set);
+    if (!check) return;
+    check.guided = { question: set.dataset.question, problemIf: set.dataset.problemIf, answer, note: note || undefined, answeredAt: new Date().toISOString() };
+    stored[keyOf(set)] = check.guided;
+  };
+  // An answer saved in this browser wins over the one in the file only when it is newer.
+  for (const set of guidedSets) {
+    const kept = stored[keyOf(set)];
+    const check = checkOf(set);
+    if (check && kept?.answer && (!check.guided?.answeredAt || kept.answeredAt > check.guided.answeredAt)) check.guided = kept;
+    show(set);
+  }
+  write();
+  const totalNode = document.querySelector('#guided-total');
+  const savedNode = document.querySelector('#guided-saved');
+  if (totalNode) totalNode.textContent = total();
+  for (const set of guidedSets) {
+    const note = set.querySelector('input[type=text]');
+    const save = () => {
+      const chosen = set.querySelector('input[type=radio]:checked');
+      if (!chosen) return;
+      record(set, chosen.value, note.value.trim());
+      show(set);
+      write();
+      if (totalNode) totalNode.textContent = total();
+      if (savedNode) { savedNode.textContent = ''; setTimeout(() => { savedNode.textContent = 'Saved: ' + words[chosen.value] + '. ' + total(); }, 50); }
+    };
+    for (const input of set.querySelectorAll('input[type=radio]')) input.addEventListener('change', save);
+    note.addEventListener('change', save);
+  }
+}
 document.querySelector('#export-print').addEventListener('click', () => {
   const closed = [...document.querySelectorAll('details:not([open])')];
   closed.forEach(details => { details.open = true; });
@@ -436,12 +525,34 @@ function renderOverview({ pages, untested, notes, compared }, runs) {
   </section>`;
 }
 
-export async function writeHtmlReport(output, entries, title = "Accessibility audit", { workbook, overview, history = [], redact = false } = {}) {
+const guidedWords = ({ asked, answered, problems }) => `${answered} of ${asked} answered, ${problems} found a problem.`;
+
+const statusWords = {
+  compared: "Compared", "not-comparable": "Not compared: a run did not finish", "only-baseline": "Only in the baseline", "only-current": "Only in this run",
+};
+
+// The comparison with an earlier run: counts for each journey, and the lists of what is new and what was fixed.
+function renderComparison(comparison) {
+  const { counts, journeys } = comparison;
+  const findingList = (items) => `<ul>${items.slice(0, 300).map((item) => `<li>${badge(item.result)} <strong>${escape(item.id)}</strong> ${escape(item.summary ?? "")}${item.selector && item.selector !== "Restricted evidence" ? ` <code>${escape(selectors(item.selector).join(" "))}</code>` : ""}${item.page ? ` <span class="quiet">${escape(item.page)}</span>` : ""}${item.was ? ` <span class="quiet">(was ${escape(resultNames[item.was] ?? item.was)})</span>` : ""}</li>`).join("")}</ul>${items.length > 300 ? `<p class="quiet">And ${items.length - 300} more, in compare.json.</p>` : ""}`;
+  const all = (name) => journeys.flatMap((journey) => journey[name]);
+  return `<section class="run" id="comparison" aria-labelledby="comparison-title"><header class="run-head"><h2 id="comparison-title" tabindex="-1">Compared with the baseline</h2>
+    <p class="meta">${counts.new} new, ${counts.fixed} fixed and ${counts.open} still open, across ${counts.compared} ${counts.compared === 1 ? "journey" : "journeys"} found in both runs. New findings carry a New badge below.</p></header>
+    <table><caption>Findings compared with the baseline</caption><thead><tr><th scope="col">Page or journey</th><th scope="col">Reader</th><th scope="col">New</th><th scope="col">Fixed</th><th scope="col">Still open</th><th scope="col">Comparison</th></tr></thead>
+    <tbody>${journeys.map((journey) => `<tr><th scope="row">${escape(journey.page)}${journey.role ? ` <span class="quiet">${escape(journey.role)}</span>` : ""}</th><td>${escape(journey.reader)}</td><td>${journey.new.length}</td><td>${journey.fixed.length}</td><td>${journey.open.length}</td><td>${escape(journey.why ?? statusWords[journey.status] ?? journey.status)}</td></tr>`).join("")}</tbody></table>
+    ${counts.new ? `<details><summary>New since the baseline (${counts.new})</summary>${findingList(all("new"))}</details>` : ""}
+    ${counts.fixed ? `<details><summary>Fixed since the baseline (${counts.fixed})</summary>${findingList(all("fixed"))}</details>` : ""}
+    ${counts.open ? `<details><summary>Still open (${counts.open})</summary>${findingList(all("open"))}</details>` : ""}
+    <p class="quiet">A finding counts as the same when its rule, checkpoint and element (or its journey step) match. A page or journey is compared only when it finished in both runs.</p>
+  </section>`;
+}
+
+export async function writeHtmlReport(output, entries, title = "Accessibility audit", { workbook, overview, history = [], redact = false, comparison = null } = {}) {
   // A run audited with --redact-screenshots stays redacted in every report built from it later.
   redact = Boolean(redact) || entries.some(({ run }) => run?.screenshotsRedacted);
   setRedaction(redact);
   try {
-    return await writeReport(output, entries, title, { workbook, overview, history, redact });
+    return await writeReport(output, entries, title, { workbook, overview, history, redact, comparison });
   } finally {
     setRedaction(false);
   }
@@ -458,17 +569,20 @@ async function coverageSection() {
     <tbody>${map.map((entry) => `<tr><th scope="row">${escape(entry.id)} ${escape(entry.title)} (${escape(entry.level)})</th><td>${escape(names[entry.coverage])}</td><td>${escape(entry.how)}</td><td>${entry.ai.map((check) => escape(`${check.rule}: ${check.agreement === null ? "not measured yet" : `${Math.round(check.agreement * 100)}% agreement`}, ${check.status}`)).join("<br>") || "none"}</td></tr>`).join("")}</tbody></table></details></section>`;
 }
 
-async function writeReport(output, entries, title, { workbook, overview, history, redact }) {
+async function writeReport(output, entries, title, { workbook, overview, history, redact, comparison }) {
   const runs = await Promise.all(entries.map((entry, index) => renderRun(entry, index, history, dirname(resolve(output)))));
   const coverage = await coverageSection();
   const evidence = entries.map(({ run }) => run);
   const excel = workbook ? (await readFile(workbook)).toString("base64") : null;
   const bundle = workbook ? (await evidenceBundle(entries)).toString("base64") : null;
   const results = runs.flatMap((run) => run.results);
+  const guided = guidedSummary(evidence);
   const kinds = [...new Set(results)].sort((a, b) => rank(ranks, a) - rank(ranks, b));
   const filter = (value, name, total) => `<button type="button" data-filter="${escape(value)}" aria-pressed="${value === "all"}"><span>${name}</span> <span>${total}</span></button>`;
-  const contents = runs.map(({ contents: items, prefix }, index) => `${runs.length > 1 ? `<h2><a href="#${prefix}">${escape(entries[index].run.case)}</a></h2>` : "<h2>Contents</h2>"}
+  const compared = comparison ? '<h2>Comparison</h2><ul class="contents"><li><a href="#comparison"><span>Compared with the baseline</span> <span>' + (comparison.counts.new + comparison.counts.fixed) + "</span></a></li></ul>" : "";
+  const contents = compared + runs.map(({ contents: items, prefix }, index) => `${runs.length > 1 ? `<h2><a href="#${prefix}">${escape(entries[index].run.case)}</a></h2>` : "<h2>Contents</h2>"}
     <ul class="contents">${items.map(({ anchor, title: name, count }) => `<li><a href="#${anchor}"><span>${escape(name)}</span> <span>${count}</span></a></li>`).join("")}</ul>`).join("")
+    + (guided.asked ? `<h2>Guided checks</h2><p id="guided-total" class="quiet">${guidedWords(guided)}</p><p id="guided-saved" class="sr-only" role="status"></p>` : "")
     + '<h2>Coverage</h2><ul class="contents"><li><a href="#coverage-map"><span>What this audit covers</span> <span>55</span></a></li></ul>';
   await writeText(output, `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -479,12 +593,13 @@ async function writeReport(output, entries, title, { workbook, overview, history
 <div class="actions"><button type="button" id="export-html">Download HTML</button><button type="button" id="export-json">Download JSON</button>
 ${excel ? `<a download="violations.xlsx" href="data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,${excel}">Download Excel</a>` : ""}
 ${bundle ? `<a download="violations-with-screenshots.zip" href="data:application/zip;base64,${bundle}">Download Excel and screenshots</a>` : ""}
-<button type="button" id="export-print">Print / Save as PDF</button></div></header>
+<button type="button" id="export-print">Print / Save as PDF</button></div>
+${guided.asked ? `<p class="quiet">${guided.asked} ${guided.asked === 1 ? "finding has" : "findings have"} a guided check: a yes or no question for a person. Answers are kept in this browser and go into Download JSON and Download HTML; <code>npm run report</code> on that JSON keeps them.</p>` : ""}</header>
 <div class="layout"><nav class="side" aria-label="Filter and contents"><h2 id="filter-title">Show</h2>
 <div class="filters" role="group" aria-labelledby="filter-title">${filter("all", "All results", results.length)}${kinds.map((kind) => filter(kind, resultName(kind), results.filter((result) => result === kind).length)).join("")}</div>
 <label class="search">Search results<input id="search" type="search" autocomplete="off"></label><p id="shown" role="status"></p><p id="copied" class="sr-only" role="status"></p>
 ${contents}</nav>
-<main id="findings" tabindex="-1">${overview ? renderOverview(overview, runs) : ""}${runs.map(({ body }) => body).join("\n")}${coverage}</main></div>
+<main id="findings" tabindex="-1">${comparison ? renderComparison(comparison) : ""}${overview ? renderOverview(overview, runs) : ""}${runs.map(({ body }) => body).join("\n")}${coverage}</main></div>
 <script id="evidence-json" type="application/json">${JSON.stringify(evidence, null, 2).replaceAll("<", "\\u003c")}</script>
 <script>${client}</script></body></html>\n`);
 }
