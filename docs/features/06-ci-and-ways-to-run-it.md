@@ -59,7 +59,7 @@ Back to the [feature index](README.md).
 
 ## 3. Practice site with planted bugs as a self-test
 
-**What it does.** Tests the auditor itself. `fixtures/practice` has 21 pages: 19 each with a planted bug (a missing label, a focus trap, a silent toast, a broken skip link, "Read more" links, an order that flips at 320 px, a single-page route change, and more) and 2 clean pages. Every bug must be caught and the clean pages must stay clean.
+**What it does.** Tests the auditor itself. `fixtures/practice` has 25 pages: 23 with planted bugs (a missing label, a focus trap, a silent toast, a broken skip link, "Read more" links, an order that flips at 320 px, a single-page route change, and more) and 2 clean pages. Every bug must be caught and the clean pages must stay clean.
 
 **How it is implemented**
 

@@ -14,14 +14,14 @@ Expect about two thirds of the faults on a new page. The last row shows that the
 
 ## Speech compared with people
 
-Measured on 19 December 2026 (latest runs) with the [accuracy run](../11-accuracy-and-ai.md) on GitHub's runners, against final W3C ARIA-AT results for every Tab and Shift+Tab scenario. As in ARIA-AT's own scores, only must and should assertions count.
+Measured on 20 December 2026 (the accuracy run on pull request #12) with the [accuracy run](../11-accuracy-and-ai.md) on GitHub's runners, against final W3C ARIA-AT results for every Tab and Shift+Tab scenario. As in ARIA-AT's own scores, only must and should assertions count.
 
 | Measure | NVDA and Chrome, 91 scenarios | VoiceOver and Chromium, 83 scenarios | VoiceOver and Safari on macOS 26, 83 scenarios |
 | --- | --- | --- | --- |
-| Words of the human output also captured | 100% | 94% | 97% |
-| Phrase checks that agree with the person, on their own output | 100% of 315 | 99% of 281 | 99% of 281 |
-| Phrase checks that agree with the person, on the automated capture | 100% of 315 | 97% of 281 | 99% of 281 |
-| Free AI judge (Ollama qwen2.5:7b) agreeing with the person, where the phrase checks also judged | not yet measured | 94% of 279 | not yet measured |
+| Words of the human output also captured | 100% | 94.5% | 97.3% |
+| Phrase checks that agree with the person, on their own output | 100% of 315 | 98.6% of 281 | 98.6% of 281 |
+| Phrase checks that agree with the person, on the automated capture | 100% of 315 | 96.8% of 281 | 98.9% of 281 |
+| Free AI judge (Ollama qwen2.5:7b) agreeing with the person, where the phrase checks also judged | 98.7% of 308 | 93.6% of 251 | 93.5% of 277 |
 
 What is left:
 
@@ -54,4 +54,4 @@ Whether text matches its image, whether names, headings, and titles are descript
 
 ## The AI judge
 
-The free AI judge is a second opinion and never decides a result. With the instructions that let it say "cannot tell from speech", Ollama's qwen2.5:7b agreed with the people who recorded ARIA-AT results on 94% of the 279 VoiceOver assertions that the phrase checks also judged (91% of all 292 it judged), up from 86% before. The phrase checks score 97% on the same scenarios, so the scripted checks stay in charge.
+The free AI judge is a second opinion and never decides a result. With the instructions that let it say "cannot tell from speech", Ollama's qwen2.5:7b first agreed with the people who recorded ARIA-AT results on 94% of the 279 VoiceOver assertions that the phrase checks also judged, up from 86% before. In the run of 20 December 2026 it agreed on 98.7% (NVDA), 93.6% (VoiceOver, Chromium) and 93.5% (VoiceOver, Safari) of the assertions the phrase checks also judged, and on 96.7%, 89.1% and 88.8% of every assertion it judged. The phrase checks score 100%, 96.8% and 98.9% on the same scenarios, so the scripted checks stay in charge.
