@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Interviews (practice)</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;margin:2rem}</style>
+<script>
+  // Only a signed-in interviewer sees this page, as on the real site.
+  if (!document.cookie.split("; ").includes("practice_session=interviewer")) location.replace("login.html");
+</script>
+</head>
+<body>
+<main>
+  <h1 id="interviews-heading">Interviews</h1>
+  <p>Frontend pairing, today at 10:00.</p>
+  <button id="start-interview" type="button">Start interview</button>
+  <p><a id="candidate-link" href="candidate.html?interview=demo-123">Candidate link</a></p>
+  <p id="interview-status" role="status"></p>
+</main>
+<script>
+  document.getElementById("start-interview").addEventListener("click", () => {
+    setTimeout(() => { document.getElementById("interview-status").textContent = "Interview started"; }, 200);
+  });
+</script>
+</body>
+</html>

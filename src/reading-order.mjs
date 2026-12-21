@@ -6,7 +6,8 @@ import { chromium } from "playwright";
 import { bannerNote, grantPermissions, mediaArguments, passCookieNotice } from "./consent.mjs";
 import { recordSpeech, runRecord } from "./discover.mjs";
 import { redactEvidence } from "./evidence.mjs";
-import { supportedUrl, writeJson } from "./files.mjs";
+import { targetUrl, writeJson } from "./files.mjs";
+import { sessionForRole } from "./sign-in.mjs";
 import { findJumps } from "./order.mjs";
 import { writeHtmlReport } from "./reporting.mjs";
 import { createReader, maximalPhrases } from "./screen-readers.mjs";
@@ -355,16 +356,19 @@ export async function readThrough({ url, target, source, limit = 200, session, r
 async function main() {
   const { values } = parseArgs({ options: {
     url: { type: "string" }, report: { type: "string", default: "results/reading-order.json" }, items: { type: "string", default: "200" },
-    "landing-ready": { type: "string" }, "storage-state": { type: "string" }, role: { type: "string" },
+    "landing-ready": { type: "string" }, "storage-state": { type: "string" }, role: { type: "string" }, "sign-in": { type: "boolean" },
     "private-evidence": { type: "boolean" }, "masked-evidence": { type: "boolean" }, "keep-cookies": { type: "boolean" }, "deny-permissions": { type: "boolean" },
   } });
-  if (!values.url) throw new Error("Pass --url.");
+  if (!values.url && process.env.BASE_URL) values.url = process.env.BASE_URL;
+  if (!values.url) throw new Error("Pass --url, or set BASE_URL.");
   if (!["darwin", "win32"].includes(process.platform)) throw new Error("The read-through needs VoiceOver on macOS or NVDA on Windows.");
   const limit = Number(values.items);
   if (!Number.isInteger(limit) || limit < 1 || limit > 2000) throw new Error("--items must be 1–2000.");
+  const url = targetUrl(values.url);
+  if (values["sign-in"] && values["storage-state"]) throw new Error("Use --sign-in or --storage-state, not both.");
+  if (values["sign-in"]) values["storage-state"] = await sessionForRole(values.role, { url: url.href });
   const session = values["storage-state"];
-  if (session && (!values["landing-ready"] || !values.role)) throw new Error("--storage-state needs --role and a --landing-ready selector that exists only when signed in.");
-  const url = supportedUrl(values.url);
+  if (session && (!values["landing-ready"] || !values.role)) throw new Error("--storage-state and --sign-in need --role and a --landing-ready selector that exists only when signed in.");
   const source = resolve(values.report);
   const restricted = Boolean(values["private-evidence"] || (session && !values["masked-evidence"]));
   const run = await readThrough({

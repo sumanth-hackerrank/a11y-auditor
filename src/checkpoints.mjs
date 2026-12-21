@@ -39,7 +39,10 @@ const control = z.strictObject({
   message: "A control check needs a name, role, state, or value expectation.",
 });
 
+// In a journey with roles, each step names the role whose window it runs in.
+const roleName = z.string().regex(/^[a-z][a-z0-9-]*$/, "Role names use lowercase letters, digits, and dashes.");
 const keyboardStep = z.strictObject({
+  role: roleName.optional(),
   key: z.enum(keys),
   focus: target.optional(),
   preFocus: target.optional(),
@@ -57,7 +60,25 @@ const keyboardStep = z.strictObject({
   message: "Use separate steps for control speech and status speech.",
 });
 const virtualStep = z.strictObject({
+  role: roleName.optional(),
   virtual: z.strictObject({ command: z.enum(["nextHeading", "nextLandmark", "next", "previous"]), phrase: text }),
+});
+
+// Reads a value from one role's page, such as the interview link, for a later role's address: {name}.
+const captureStep = z.strictObject({
+  role: roleName.optional(),
+  capture: z.strictObject({
+    name: z.string().regex(/^[A-Za-z][A-Za-z0-9]*$/, "Capture names use letters and digits."),
+    selector: target,
+    attribute: text.default("text"),
+  }),
+});
+// One browser window per role. url is a full address, a path from BASE_URL, or {name} of a captured value.
+// signIn runs that HackerRank role's sign-in before the role's first step.
+const roleSpec = z.strictObject({
+  url: text,
+  ready: text.optional(),
+  signIn: z.enum(["interviewer", "candidate"]).optional(),
 });
 
 export const planSchema = z.strictObject({
@@ -66,7 +87,25 @@ export const planSchema = z.strictObject({
   draft: z.strictObject({ sourceSha256: z.string().regex(/^[0-9a-f]{64}$/) }).optional(),
   required: z.array(checkpointIds).min(1).optional(),
   impact: z.partialRecord(checkpointIds, z.enum(impactLevels)).optional(),
-  steps: z.array(z.union([keyboardStep, virtualStep])).min(1).max(100),
+  roles: z.record(roleName, roleSpec).optional(),
+  steps: z.array(z.union([keyboardStep, virtualStep, captureStep])).min(1).max(100),
+}).superRefine((plan, context) => {
+  const names = Object.keys(plan.roles ?? {});
+  if (plan.roles && !names.length) context.addIssue({ code: "custom", path: ["roles"], message: "List at least one role." });
+  for (const [index, step] of plan.steps.entries()) {
+    if (plan.roles && !step.role) context.addIssue({ code: "custom", path: ["steps", index, "role"], message: "In a journey with roles, every step names its role." });
+    if (step.role && !names.includes(step.role)) context.addIssue({ code: "custom", path: ["steps", index, "role"], message: `"${step.role}" is not one of the roles.` });
+    if (step.capture && !plan.roles) context.addIssue({ code: "custom", path: ["steps", index, "capture"], message: "A capture step needs roles." });
+  }
+  // A role's address may use only values captured before that role's first step.
+  for (const name of names) {
+    const first = plan.steps.findIndex((step) => step.role === name);
+    if (first < 0) continue;
+    const before = new Set(plan.steps.slice(0, first).filter((step) => step.capture).map((step) => step.capture.name));
+    for (const [, used] of plan.roles[name].url.matchAll(/\{([A-Za-z][A-Za-z0-9]*)\}/g)) {
+      if (!before.has(used)) context.addIssue({ code: "custom", path: ["roles", name, "url"], message: `{${used}} is not captured before the first ${name} step.` });
+    }
+  }
 });
 
 function words(text) {

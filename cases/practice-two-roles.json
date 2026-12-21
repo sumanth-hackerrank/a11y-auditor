@@ -1,0 +1,30 @@
+{
+  "name": "Interviewer starts the interview, candidate joins and raises a hand (practice site)",
+  "roles": {
+    "interviewer": { "url": "dashboard.html", "signIn": "interviewer", "ready": "#start-interview" },
+    "candidate": { "url": "{interviewLink}", "signIn": "candidate", "ready": "#raise-hand" }
+  },
+  "steps": [
+    {
+      "role": "interviewer", "key": "Tab", "focus": "#start-interview",
+      "control": { "name": ["Start interview"], "role": ["button"], "semantics": { "role": "button", "name": "Start interview" } }
+    },
+    {
+      "role": "interviewer", "key": "Enter", "focus": "#start-interview",
+      "status": { "selector": "#interview-status", "message": "Interview started", "live": "polite" }
+    },
+    { "role": "interviewer", "capture": { "name": "interviewLink", "selector": "#candidate-link", "attribute": "href" } },
+    {
+      "role": "candidate", "key": "Tab", "focus": "#raise-hand",
+      "control": { "name": ["Raise hand"], "role": ["button", "toggle button"], "semantics": { "role": "button", "name": "Raise hand" } }
+    },
+    {
+      "role": "candidate", "key": "Enter", "focus": "#raise-hand",
+      "status": { "selector": "#room-status", "message": "You raised your hand", "live": "polite" }
+    },
+    {
+      "role": "interviewer", "key": "Tab", "focus": "#candidate-link",
+      "control": { "name": ["Candidate link"], "role": ["link"], "semantics": { "role": "link", "name": "Candidate link" } }
+    }
+  ]
+}

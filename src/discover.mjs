@@ -15,7 +15,8 @@ import { loadAgreement } from "./coverage-map.mjs";
 import { resolveAi } from "./ai-models.mjs";
 import { finishVideo, startVideo, videoSettings } from "./video.mjs";
 import { redactEvidence } from "./evidence.mjs";
-import { readJson, supportedUrl, writeJson } from "./files.mjs";
+import { readJson, targetUrl, writeJson } from "./files.mjs";
+import { sessionForRole } from "./sign-in.mjs";
 import { keyboardMarkup, keyboardPass, reflowPass, skipLinkCheck, startAtTop } from "./keyboard.mjs";
 import { quickNavFindings, quickNavLists } from "./quick-nav.mjs";
 import { addSuggestedFixes, verifyFixes } from "./fixes.mjs";
@@ -380,19 +381,23 @@ async function main() {
     interact: { type: "boolean" }, "submit-empty-forms": { type: "boolean" },
     "storage-state": { type: "string" }, role: { type: "string" }, "test-site": { type: "string" }, waivers: { type: "string" },
     explore: { type: "string" }, "explore-seed": { type: "string" }, "aria-baseline": { type: "string" }, "update-aria-baseline": { type: "boolean" },
-    "ai-judgment": { type: "boolean" },
+    "ai-judgment": { type: "boolean" }, "sign-in": { type: "boolean" },
   } });
-  if (!values.url && !values["fixture-fault"]) throw new Error("Pass --url or --fixture-fault.");
+  // With BASE_URL set, the site root is the page to scan when no --url is given.
+  if (!values.url && !values["fixture-fault"] && process.env.BASE_URL) values.url = process.env.BASE_URL;
+  if (!values.url && !values["fixture-fault"]) throw new Error("Pass --url (or set BASE_URL) or --fixture-fault.");
+  if (values["sign-in"] && values["storage-state"]) throw new Error("Use --sign-in or --storage-state, not both.");
+  if (values["sign-in"]) values["storage-state"] = await sessionForRole(values.role, { url: values.url });
   const session = values["storage-state"];
   if (session && (!values.url || !values["landing-ready"] || !values.role)) {
-    throw new Error("--storage-state needs --url, --role, and a --landing-ready selector that exists only when signed in.");
+    throw new Error("--storage-state and --sign-in need --url, --role, and a --landing-ready selector that exists only when signed in.");
   }
   if (values["submit-empty-forms"] && !values.interact) throw new Error("--submit-empty-forms needs --interact.");
   if (values.interact) requireTestSite(session, values["test-site"], values.url);
   // Signed-in pages can show personal data, so readable evidence is an explicit choice.
   const restricted = Boolean(values["private-evidence"] || (session && !values["masked-evidence"]));
   const role = values.role ?? "signed out";
-  const url = values.url ? supportedUrl(values.url) : new URL("../fixtures/candidates.html?fault=axe", import.meta.url);
+  const url = values.url ? targetUrl(values.url) : new URL("../fixtures/candidates.html?fault=axe", import.meta.url);
   const target = values.url ? url.origin + url.pathname : "bundled fixture";
   const output = resolve(values.report ?? "results/discovery.json");
   const prefix = output.replace(/\.json$/i, "");
