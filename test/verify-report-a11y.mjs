@@ -1,7 +1,7 @@
 // The report must itself be accessible, because people share it with anyone. Opens reports made by the
 // earlier verification steps and fails on any axe-core violation or a keyboard problem the auditor finds.
 import assert from "node:assert/strict";
-import { access } from "node:fs/promises";
+import { access, mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import axe from "axe-core";
@@ -44,6 +44,16 @@ try {
       await page.evaluate(axe.source);
       const { violations } = await page.evaluate(() => window.axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] }));
       for (const violation of violations) problems.push(`${deck} (${scheme}): ${violation.id} on ${violation.nodes.length} elements, first ${violation.nodes[0]?.target.join(" ")}`);
+      // A picture of every slide of the demo deck, in the browser job's artifact, so a person can look at it.
+      if (deck.endsWith("demo.html")) {
+        const slides = await page.locator(".slide").count();
+        await mkdir(resolve("results/slides"), { recursive: true });
+        for (let index = 0; index < slides; index += 1) {
+          if (index > 0) await page.locator("#next").click();
+          await page.waitForTimeout(300);
+          await page.screenshot({ path: resolve(`results/slides/demo-${scheme}-${String(index + 1).padStart(2, "0")}.png`) });
+        }
+      }
       await page.close();
     }
   }

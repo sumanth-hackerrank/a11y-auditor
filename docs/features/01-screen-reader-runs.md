@@ -85,15 +85,17 @@ These are two separate mechanisms that answer different questions.
 - `--rejudge` re-scores a saved capture with the AI judge (`judgeWithAi()`), without a screen reader. CI does this in the `ai-judge` job with Ollama.
 - CI: `.github/workflows/screen-reader-accuracy.yml` runs on pull requests that change `src/**` or the packages, every Monday, and on demand, on `macos-15` (VoiceOver, Chromium), `macos-26` (VoiceOver, Safari, matching ARIA-AT's own recordings), `windows-2025` (NVDA, Chromium), and Linux for the virtual reader.
 
-**Measured** (Dec 19, 2026, must and should assertions only)
+**Measured** (Dec 20, 2026, accuracy run on pull request #12, must and should assertions only)
 
 | Measure | NVDA, Chrome (91 scenarios) | VoiceOver, Chromium (83) | VoiceOver, Safari on macOS 26 (83) |
 | --- | --- | --- | --- |
-| Human words also captured | 100% | 94% | 97% |
-| Phrase checks agree with the person, on the human output | 100% of 315 | 99% of 281 | 99% of 281 |
-| Phrase checks agree with the person, on the capture | 100% of 315 | 97% of 281 | 99% of 281 |
+| Human words also captured | 100% | 94.5% | 97.3% |
+| Phrase checks agree with the person, on the human output | 100% of 315 | 98.6% of 281 | 98.6% of 281 |
+| Phrase checks agree with the person, on the capture | 100% of 315 | 96.8% of 281 | 98.9% of 281 |
+| Free AI judge agrees with the person, where the phrase checks also judged | 98.7% of 308 | 93.6% of 251 | 93.5% of 277 |
+| Free AI judge agrees with the person, every assertion it judged | 96.7% of 334 | 89.1% of 265 | 88.8% of 294 |
 
-The free AI judge (Ollama `qwen2.5:7b`) agreed on 94% of the 279 VoiceOver assertions the phrase checks also judged (91% of all 292 it judged). VoiceOver in Safari varied from 95.0% to 98.9% between runs on the same 281 assertions, so its CI floor is set lower.
+The AI judge is Ollama `qwen2.5:7b`, and its figures move a few points between runs. VoiceOver in Safari varied from 95.0% to 98.9% between runs on the same 281 assertions, so its CI floor is set lower.
 
 **Limitations**
 
